@@ -16,14 +16,17 @@ def cases():
     return [(profile, codec) for profile in PROFILES
             for codec in (small.CASES if profile == "1080p" else ("h264", "h265"))]
 
-def fixture(codec, profile, output):
+def fixture(codec, profile, output, pattern="split"):
     width, height, frames = profile
     encoder, fmt, *_ = small.CASES[codec]
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-           f"color=c=red:s={width}x{height}:r=10", "-vf",
-           f"drawbox=x={width//2}:y=0:w={width//2}:h={height}:color=blue:t=fill",
-           "-frames:v", str(frames), "-an", "-threads", "2",
-           "-pix_fmt", "yuvj420p" if codec == "mjpeg" else "yuv420p", "-c:v", encoder]
+           f"color=c=red:s={width}x{height}:r=10"]
+    if pattern == "split":
+        cmd += ["-vf", f"drawbox=x={width//2}:y=0:w={width//2}:h={height}:color=blue:t=fill"]
+    elif pattern != "solid":
+        raise ValueError("unknown fixture pattern")
+    cmd += ["-frames:v", str(frames), "-an", "-threads", "2",
+            "-pix_fmt", "yuvj420p" if codec == "mjpeg" else "yuv420p", "-c:v", encoder]
     if codec == "h264":
         cmd += ["-preset", "ultrafast", "-tune", "zerolatency"]
     elif codec == "h265":
@@ -46,7 +49,7 @@ def main():
     for label, app in variants.items():
         exe = root / (label + "-probe")
         probes[label] = (exe, small.compile_probe(app, exe))
-    rows = []
+    rows, controls = [], []
     for name, codec in cases():
         profile = PROFILES[name]
         path = root / f"{name}-{codec}.fixture"
@@ -65,8 +68,26 @@ def main():
                          "fixture_sha256": sha, **result})
             print("MRV_HIGH_RES_DECODE " + json.dumps(rows[-1], sort_keys=True), flush=True)
         path.unlink()
+        # Diagnostic controls never replace or exempt the original split-color gate.
+        failed = [r for r in rows if r["profile"] == name and r["codec"] == codec
+                  and r["variant"] == "no-libav" and r["status"] != "decoded"]
+        if codec in ("h264", "h265") and failed:
+            control = root / f"{name}-{codec}-solid.fixture"
+            fixture(codec, profile, control, pattern="solid")
+            control_sha = small.ev.digest(control)
+            for row in failed:
+                decoder = row["decoder"]
+                exe, libraries = probes["no-libav"]
+                result = small.decode(variants["no-libav"], exe, libraries, control, codec, decoder,
+                                      root / f"{name}-{codec}-solid-{decoder}", True, profile, pattern="solid")
+                if small.ev.digest(control) != control_sha:
+                    raise ValueError("diagnostic fixture changed")
+                controls.append({"profile": name, "codec": codec, "pattern": "solid",
+                                 "variant": "no-libav", "fixture_sha256": control_sha, **result})
+                print("MRV_HIGH_RES_DIAGNOSTIC_CONTROL " + json.dumps(controls[-1], sort_keys=True), flush=True)
+            control.unlink()
     report = {"schema": 1, "scope": "high-resolution-synthetic-decode-test-only",
-              "release_ready": False, "results": rows,
+              "release_ready": False, "results": rows, "diagnostic_controls": controls,
               "limitations": ["30 identical split-color frames per fixture; not real desktop motion or SPICE.",
                               "Wall time includes pipeline start, drain and pixel verification, not pure decode.",
                               "CPU time is process user+system delta; peak RSS is macOS process lifetime maximum.",

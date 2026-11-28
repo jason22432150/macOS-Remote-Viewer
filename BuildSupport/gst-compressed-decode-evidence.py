@@ -59,13 +59,15 @@ def compile_probe(app, out):
             raise ValueError("external probe link")
     return libraries
 
-def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None):
+def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split"):
     _, _, caps, parser, *_ = CASES[codec]
     extra = []
     if profile is not None:
         width, height, frames = profile
         caps = caps.replace("width=64,height=48", f"width={width},height={height}")
-        extra = [str(width), str(height), str(frames), "split"]
+        if pattern not in ("split", "solid"):
+            raise ValueError("unknown diagnostic pattern")
+        extra = [str(width), str(height), str(frames), pattern]
     work.mkdir()
     plugins = app / ev.linkage.PLUGIN_PREFIX
     env = {k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "GST_", "OPENSSL_"))}
@@ -103,7 +105,8 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
     return {"decoder": decoder, "status": "decoded" if passed else "decode-failed",
             "exit_code": result.returncode, "elapsed_us": int(matches[0][1]) if passed and profile is None else None,
             "metrics": dict(zip(("frames", "width", "height", "validated_pixels", "wall_us", "cpu_us", "peak_rss_bytes"), values)) if passed else None,
-            "pipeline_errors": errors[:3]}
+            "pipeline_errors": errors[:3],
+            "diagnostics": [line[:600] for line in trace if line.startswith("MRV_DECODE_DIAG ")][:12]}
 
 def main():
     parser = argparse.ArgumentParser()
