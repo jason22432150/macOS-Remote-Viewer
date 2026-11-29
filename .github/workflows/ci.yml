@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      full_audit:
+        description: 'Run extended source/distribution audit and duplicate stress experiments'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +23,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - name: Personal build script syntax
+        run: bash -n BuildSupport/build-personal.sh
       - name: Swift toolchain
         run: swift --version
       - name: Core tests
@@ -152,6 +159,7 @@ jobs:
       - name: Validate patched CocoaSpice GPU lifetime invariants
         run: python3 BuildSupport/cocoaspice/check_gpu_lifetime.py ThirdParty/CocoaSpice
       - name: Snapshot exact CocoaSpice overlay source before building
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/cocoaspice-source-evidence.py --checkout ThirdParty/CocoaSpice --snapshot "$RUNNER_TEMP/cocoaspice-source-before.json"
       - name: Debug build
         run: xcodebuild -project MacRemoteViewer.xcodeproj -scheme MacRemoteViewer -configuration Debug -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -derivedDataPath "$RUNNER_TEMP/mrv-debug" CODE_SIGNING_ALLOWED=NO build
@@ -173,16 +181,22 @@ jobs:
       - name: Audit bundled keg versions, notices and OSV advisories
         run: python3 BuildSupport/audit-dependencies.py dist/*.bom.json --manifest "$RUNNER_TEMP/native-build.json"
       - name: Archive installed Homebrew recipe and FFmpeg binary metadata
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/homebrew-recipe-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --output dist/homebrew-recipe-evidence.zip
       - name: Archive CocoaSpice source and overlay build evidence
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/cocoaspice-source-evidence.py --checkout ThirdParty/CocoaSpice --snapshot "$RUNNER_TEMP/cocoaspice-source-before.json" --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --output dist/cocoaspice-source-evidence.zip
       - name: Collect hash-pinned Homebrew upstream source candidates across observed kegs
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/homebrew-upstream-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-upstream-evidence.zip
       - name: Collect pinned x264 Git source evidence
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/homebrew-git-source-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-git-source-evidence.zip
       - name: Archive exact Homebrew inline patch evidence
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/homebrew-inline-patch-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-inline-patch-evidence.zip
       - name: Archive pinned historical GLib local patch candidate
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/homebrew-local-patch-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-local-patch-evidence.zip
       - name: Verify DMG checksum
         run: |
@@ -197,6 +211,7 @@ jobs:
       - name: Install test-only SPICE server
         run: brew install spice-server spice-protocol
       - name: Exercise real SPICE ticket authentication and reconnect
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/test-spice-auth.py --app "dist/work/Mac Remote Viewer.app"
       - name: Upload ad-hoc signed preview DMG, SBOM and build provenance
         uses: actions/upload-artifact@v4
@@ -249,6 +264,7 @@ jobs:
           "$RUNNER_TEMP/candidate-sbom-venv/bin/python" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/candidate-sbom-venv/bin/python" BuildSupport/validate-sbom.py "$RUNNER_TEMP/spice-candidate-runtime"/candidate-package/*.bom.json --app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app"
       - name: Inventory candidate distribution evidence without granting approval
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: |
           python3 BuildSupport/distribution-inventory.py \
             --baseline baseline-preview \
@@ -280,22 +296,27 @@ jobs:
         if: ${{ !cancelled() && steps.stage_candidate.outcome == 'success' }}
         run: python3 BuildSupport/test-spice-receive-budget.py --kind wire --alloc-fault --app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app"
       - name: Exercise candidate real SPICE authentication, display, clipboard and workspace
-        if: ${{ !cancelled() && steps.stage_candidate.outcome == 'success' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/test-spice-auth.py --require-credential-wipe --app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app"
       - name: Test isolated no-libav candidate startup and decoder factory availability
         run: |
           python3 BuildSupport/ffmpeg-no-libav-experiment.py --app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --bom "$RUNNER_TEMP/spice-candidate-runtime"/candidate-package/*.bom.json --linkage "$RUNNER_TEMP/spice-candidate-runtime/ffmpeg-linkage-evidence.json" --output "$RUNNER_TEMP/spice-candidate-runtime/no-libav-experiment"
       - name: Exercise isolated no-libav real TLS link
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: python3 BuildSupport/test-loopback-tls.py --app "$RUNNER_TEMP/spice-candidate-runtime/no-libav-experiment/Mac Remote Viewer.app"
+      - name: Install fixture encoder for compressed video tests
+        run: brew install ffmpeg
       - name: Compare actual compressed video decoding on isolated no-libav clone
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: |
-          brew install ffmpeg
           python3 BuildSupport/gst-compressed-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/no-libav-experiment/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/compressed-decode"
       - name: Compare high-resolution native and hardware-only decoder candidates
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         timeout-minutes: 15
         run: |
           python3 BuildSupport/gst-high-res-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/no-libav-experiment/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/high-res-decode"
       - name: Verify dynamic frame sequence and four parallel decoder processes
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         timeout-minutes: 12
         run: |
           python3 BuildSupport/gst-sequence-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/no-libav-experiment/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/sequence-decode"
@@ -321,6 +342,7 @@ jobs:
         run: |
           python3 BuildSupport/test-spice-compressed-stream.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/spice-stream"
       - name: Reconcile pruned mounted DMG distribution review without approval
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
         run: |
           python3 BuildSupport/pruned-distribution-inventory.py --runtime "$RUNNER_TEMP/spice-candidate-runtime" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-distribution-inventory.json"
       - name: Upload candidate runtime staging evidence

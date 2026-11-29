@@ -53,7 +53,23 @@ swift test
 
 5. 用 Xcode 開啟 `MacRemoteViewer.xcodeproj`，Run。
 
-## 打包給別人（不上架、不公證）
+## 個人自用：優先使用精簡版
+
+本專案目前只以自己的 Apple Silicon Mac 和 PVE Guest 為驗收目標。先完成本機安裝及真實 Guest 測試，不再以企業級稽核、公開 Release、Intel 或 Developer ID 公證為必要條件。第三方授權仍須遵守，不公開散布候選安裝檔。
+
+使用完整 Xcode、Python 3.11+、已安裝的 Homebrew 建置工具（pkgconf、spice-gtk、glib、gstreamer、meson、ninja、gettext、gobject-introspection、vala）及 lockfile 內的版本。建置前先核對版本；若 Homebrew 已更新，腳本會停止而不是自動降級或改寫套件。
+
+```bash
+bash BuildSupport/build-personal.sh
+```
+
+目的：從目前已提交的 Git HEAD 建立獨立工作目錄，建置強化版 spice-gtk 及精簡版 arm64 DMG。
+影響：下載鎖定來源與 Python 建置依賴，只寫入 build/personal-*，不執行 sudo、不修改 Homebrew、不安裝 App、不上傳。
+預期：成功後顯示 MRV_PERSONAL_BUILD_OK 及 build/personal-*/install/ 內的 DMG、SHA-256 和 SBOM。失敗時保留工作目錄供診斷；勿把真實 .vv 或密碼提交到 Git。
+
+例行 CI 保留核心、TLS、接收限制、精簡版完整 SPICE Runtime、影像解碼與打包測試；需要完整第三方來源及重複壓力實驗時，手動執行 CI 並啟用 full_audit。舊版完整稽核工具仍保留。
+
+## 歷史預覽打包流程（非目前個人使用目標）
 
 沒有 Developer ID 也可以產出 DMG。對方從 GitHub 下載會被標隔離屬性，第一次要「仍要打開」。
 
@@ -65,7 +81,7 @@ swift test
 影響：寫入 `dist/` 與 `build/package/`，不修改 Homebrew 套件。  
 預期：出現 `dist/MacRemoteViewer-*-arm64.dmg`、`.sha256`；映像內有 App、「應用程式」捷徑與 `如何開啟.txt`。
 
-把 DMG 上傳到 GitHub Release 即可，不要把 `dist/` 提交進 git。
+目前不建立 GitHub Release，也不要把 `dist/` 或個人建置安裝檔提交進 git。
 
 對方打開 DMG 後：
 
