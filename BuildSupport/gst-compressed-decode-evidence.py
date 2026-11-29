@@ -59,20 +59,27 @@ def compile_probe(app, out):
             raise ValueError("external probe link")
     return libraries
 
-def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split", resampler="default", oracle="strict-rgb"):
+def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split", resampler="default", oracle="strict-rgb", sequence_start=None):
     _, _, caps, parser, *_ = CASES[codec]
     extra = []
     if profile is not None:
         width, height, frames = profile
         caps = caps.replace("width=64,height=48", f"width={width},height={height}")
-        if pattern not in ("split", "solid"):
+        if pattern not in ("split", "solid", "sequence"):
             raise ValueError("unknown diagnostic pattern")
         extra = [str(width), str(height), str(frames), pattern]
     if resampler not in ("default", "nearest") or (resampler == "nearest" and profile is None):
         raise ValueError("unknown or unsupported chroma resampler")
-    if oracle not in ("strict-rgb", "nv12", "edge-model"):
+    if oracle not in ("strict-rgb", "nv12", "edge-model", "sequence-nv12", "sequence-i420"):
         raise ValueError("unknown pixel oracle")
-    if oracle != "strict-rgb":
+    sequence = oracle.startswith("sequence-")
+    if sequence:
+        if (profile is None or pattern != "sequence" or resampler != "default"
+                or type(sequence_start) is not int or not 0 <= sequence_start <= 511
+                or sequence_start + profile[2] > 512):
+            raise ValueError("invalid sequence oracle inputs")
+        extra.extend((oracle, str(sequence_start + 1)))
+    elif oracle != "strict-rgb":
         if profile is None or pattern != "split" or resampler != "default":
             raise ValueError("nondefault oracle requires split profile and default resampler")
         extra.append(oracle)
@@ -123,17 +130,27 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
     reference_counts = [re.fullmatch(r"MRV_NV12_REFERENCE_RGB pixels=(\d+)", line)
                         for line in result.stdout.splitlines()]
     reference_counts = [int(m[1]) for m in reference_counts if m]
-    if oracle == "nv12":
+    if oracle == "nv12" or sequence:
         passed = (passed and oracle_samples == [n*w*h*3//2] and
                   reference_counts == [n*w*h] and not edge_counts)
     elif oracle == "edge-model":
         passed = passed and not oracle_samples and not reference_counts and len(edge_counts) == 1 and 0 <= edge_counts[0] <= n*h
     else:
         passed = passed and not oracle_samples and not reference_counts and not edge_counts
+    sequence_markers = [re.fullmatch(r"MRV_SEQUENCE_ORACLE first=(\d+) last=(\d+) frames=(\d+) format=(NV12|I420)", line)
+                        for line in result.stdout.splitlines()]
+    sequence_markers = [m.groups() for m in sequence_markers if m]
+    if sequence:
+        expected_sequence = (str(sequence_start), str(sequence_start+n-1), str(n),
+                             "NV12" if oracle == "sequence-nv12" else "I420")
+        passed = passed and sequence_markers == [expected_sequence]
+    else:
+        passed = passed and not sequence_markers
     errors = [line[:300] for line in trace if line.startswith("decoder pipeline error:")]
     return {"decoder": decoder, "chroma_resampler": resampler, "oracle": oracle,
             "nv12_samples": oracle_samples[0] if passed and oracle_samples else None,
             "reference_rgb_pixels": reference_counts[0] if passed and reference_counts else None,
+            "sequence": list(sequence_markers[0]) if passed and sequence_markers else None,
             "blended_pixels": edge_counts[0] if passed and edge_counts else None,
             "status": "decoded" if passed else "decode-failed",
             "exit_code": result.returncode, "elapsed_us": int(matches[0][1]) if passed and profile is None else None,

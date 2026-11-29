@@ -51,19 +51,27 @@ static void log_caps(GstElement *element, const char *pad_name, const char *labe
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5 && argc != 9 && argc != 10) return 2;
+    if (argc != 5 && argc != 9 && argc != 10 && argc != 11) return 2;
     gboolean high_res = argc >= 9;
     gboolean nearest = argc == 10 && !strcmp(argv[9], "nearest");
-    gboolean raw_nv12 = argc == 10 && !strcmp(argv[9], "nv12");
+    gboolean sequence = argc == 11 && !strcmp(argv[8], "sequence");
+    gboolean raw_nv12 = (argc == 10 && !strcmp(argv[9], "nv12")) ||
+                        (sequence && !strcmp(argv[9], "sequence-nv12"));
+    gboolean raw_i420 = sequence && !strcmp(argv[9], "sequence-i420");
+    gboolean raw_yuv = raw_nv12 || raw_i420;
+    if (argc == 11 && (!sequence || !raw_yuv)) return 2;
     gboolean edge_model = argc == 10 && !strcmp(argv[9], "edge-model");
     if (argc == 10 && !nearest && !raw_nv12 && !edge_model) return 2;
     gint width_expected = high_res ? bounded_int(argv[5], 3840) : 64;
     gint height_expected = high_res ? bounded_int(argv[6], 2160) : 48;
-    guint frames_expected = high_res ? bounded_int(argv[7], 60) : 6;
+    guint frames_expected = high_res ? bounded_int(argv[7], sequence ? 120 : 60) : 6;
+    gint first_id = sequence ? bounded_int(argv[10], 512) - 1 : 0;
     gboolean split = high_res && !strcmp(argv[8], "split");
     gboolean solid = high_res && !strcmp(argv[8], "solid");
     if (!width_expected || !height_expected || !frames_expected ||
-        width_expected % 4 || height_expected % 2 || (high_res && !split && !solid)) return 2;
+        width_expected % 4 || height_expected % 2 || (high_res && !split && !solid && !sequence) ||
+        (sequence && (width_expected != 1280 || height_expected != 720 || first_id < 0 ||
+                      (guint)first_id + frames_expected > 512))) return 2;
     struct stat input_stat;
     if (stat(argv[1], &input_stat) || !S_ISREG(input_stat.st_mode) ||
         input_stat.st_size <= 0 || input_stat.st_size > MAX_INPUT) return 2;
@@ -75,9 +83,9 @@ int main(int argc, char **argv) {
     GstElement *src = gst_element_factory_make("appsrc", "src");
     GstElement *parser = strcmp(argv[3], "-") ? gst_element_factory_make(argv[3], "parser") : NULL;
     GstElement *decoder = gst_element_factory_make(argv[4], "decoder");
-    GstElement *convert = raw_nv12 ? NULL : gst_element_factory_make("videoconvert", "convert");
+    GstElement *convert = raw_yuv ? NULL : gst_element_factory_make("videoconvert", "convert");
     GstElement *sink = gst_element_factory_make("appsink", "sink");
-    if (!pipe || !src || (strcmp(argv[3], "-") && !parser) || !decoder || (!raw_nv12 && !convert) || !sink) return 3;
+    if (!pipe || !src || (strcmp(argv[3], "-") && !parser) || !decoder || (!raw_yuv && !convert) || !sink) return 3;
     /* A hard RGB edge is a valid oracle only when chroma interpolation is
        explicitly controlled. Do not change the production converter. */
     if (nearest) {
@@ -105,7 +113,7 @@ int main(int argc, char **argv) {
         printf("MRV_CHROMA_RESAMPLER nearest\n");
     }
     GstCaps *caps = gst_caps_from_string(argv[2]);
-    const char *expected_format = raw_nv12 ? "NV12" : "RGB";
+    const char *expected_format = raw_nv12 ? "NV12" : raw_i420 ? "I420" : "RGB";
     GstCaps *out = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, expected_format,
                                        "width", G_TYPE_INT, width_expected,
                                        "height", G_TYPE_INT, height_expected, NULL);
@@ -119,7 +127,7 @@ int main(int argc, char **argv) {
     if (parser) gst_bin_add(GST_BIN(pipe), parser);
     gboolean linked = parser ? gst_element_link_many(src, parser, decoder, NULL)
                              : gst_element_link(src, decoder);
-    linked = linked && (raw_nv12 ? gst_element_link(decoder, sink)
+    linked = linked && (raw_yuv ? gst_element_link(decoder, sink)
                                  : gst_element_link_many(decoder, convert, sink, NULL));
     int code = 4;
     guint count = 0;
@@ -185,17 +193,21 @@ int main(int argc, char **argv) {
                     count, width, height, g_strcmp0(gst_structure_get_string(st, "format"), expected_format) == 0 ? expected_format : "other",
                     (size_t)gst_buffer_get_size(buf));
         }
-        if (valid && raw_nv12) {
+        if (valid && raw_yuv) {
             stage = "nv12-samples";
             const guint8 *y_plane = GST_VIDEO_FRAME_PLANE_DATA(&frame, 0);
             const guint8 *uv_plane = GST_VIDEO_FRAME_PLANE_DATA(&frame, 1);
             gint ys = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
             gint uvs = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 1);
-            valid = y_plane && uv_plane && ys >= width && uvs >= width;
+            const guint8 *v_plane = raw_i420 ? GST_VIDEO_FRAME_PLANE_DATA(&frame, 2) : NULL;
+            gint vs = raw_i420 ? GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 2) : 0;
+            valid = y_plane && uv_plane && ys >= width &&
+                    (raw_i420 ? (v_plane && uvs >= width/2 && vs >= width/2) : uvs >= width);
             for (gint y = 0; valid && y < height; ++y) {
                 for (gint x = 0; x < width; ++x) {
                     guint sample = y_plane[(gsize)y * ys + x];
-                    guint expected = split && x >= width / 2 ? 41 : 81;
+                    gboolean blue = sequence ? mrv_sequence_blue(first_id + count, x, width) : split && x >= width / 2;
+                    guint expected = blue ? 41 : 81;
                     if (!mrv_yuv_sample(sample, expected)) {
                         fprintf(stderr, "MRV_DECODE_DIAG nv12_y frame=%u x=%d y=%d actual=%u expected=%u\n",
                                 count, x, y, sample, expected);
@@ -203,10 +215,11 @@ int main(int argc, char **argv) {
                         break;
                     }
                     ++validated_samples;
-                    const guint8 *uv = uv_plane + (gsize)(y / 2) * uvs + (x & ~1);
+                    const guint8 *uv = uv_plane + (gsize)(y / 2) * uvs + (raw_i420 ? x/2 : (x & ~1));
+                    unsigned v = raw_i420 ? v_plane[(gsize)(y/2)*vs + x/2] : uv[1];
                     unsigned r, g, b;
-                    mrv_bt601_rgb(sample, uv[0], uv[1], &r, &g, &b);
-                    if (!mrv_rgb_sample(r, g, b, x, width, split, FALSE)) {
+                    mrv_bt601_rgb(sample, uv[0], v, &r, &g, &b);
+                    if (!mrv_rgb_sample(r, g, b, blue ? width-1 : 0, width, TRUE, FALSE)) {
                         fprintf(stderr, "MRV_DECODE_DIAG reference_rgb frame=%u x=%d y=%d rgb=%u,%u,%u\n",
                                 count, x, y, r, g, b);
                         valid = FALSE;
@@ -217,12 +230,13 @@ int main(int argc, char **argv) {
             }
             for (gint y = 0; valid && y < height / 2; ++y) {
                 for (gint x = 0; x < width; x += 2) {
-                    const guint8 *p = uv_plane + (gsize)y * uvs + x;
-                    gboolean blue = split && x >= width / 2;
+                    const guint8 *p = uv_plane + (gsize)y * uvs + (raw_i420 ? x/2 : x);
+                    unsigned actual_v = raw_i420 ? v_plane[(gsize)y*vs + x/2] : p[1];
+                    gboolean blue = sequence ? mrv_sequence_blue(first_id + count, x, width) : split && x >= width / 2;
                     guint u = blue ? 240 : 90, v = blue ? 110 : 240;
-                    if (!mrv_yuv_sample(p[0], u) || !mrv_yuv_sample(p[1], v)) {
+                    if (!mrv_yuv_sample(p[0], u) || !mrv_yuv_sample(actual_v, v)) {
                         fprintf(stderr, "MRV_DECODE_DIAG nv12_uv frame=%u x=%d y=%d actual=%u,%u expected=%u,%u\n",
-                                count, x, y, p[0], p[1], u, v);
+                                count, x, y, p[0], actual_v, u, v);
                         valid = FALSE;
                         break;
                     }
@@ -276,7 +290,7 @@ int main(int argc, char **argv) {
     stage = "resource-after";
     if (getrusage(RUSAGE_SELF, &after)) goto done;
     long long elapsed = g_get_monotonic_time() - total_start;
-    if (!split)
+    if (!split && !sequence)
         printf("MRV_DECODE_OK frames=%u width=%d height=%d red_pixels=%u elapsed_us=%lld\n",
                count, width_expected, height_expected, count * width_expected * height_expected,
                (long long)(g_get_monotonic_time() - start));
@@ -285,10 +299,13 @@ int main(int argc, char **argv) {
            (unsigned long long)count * width_expected * height_expected, elapsed,
            cpu_us(after.ru_utime) + cpu_us(after.ru_stime) -
            cpu_us(before.ru_utime) - cpu_us(before.ru_stime), (long long)after.ru_maxrss);
-    if (raw_nv12) {
+    if (raw_yuv) {
         printf("MRV_NV12_ORACLE samples=%llu\n", (unsigned long long)validated_samples);
         printf("MRV_NV12_REFERENCE_RGB pixels=%llu\n", (unsigned long long)reference_pixels);
     }
+    if (sequence)
+        printf("MRV_SEQUENCE_ORACLE first=%d last=%u frames=%u format=%s\n",
+               first_id, first_id + count - 1, count, expected_format);
     if (edge_model)
         printf("MRV_RGB_EDGE_ORACLE blended_pixels=%llu\n", (unsigned long long)blended_pixels);
     code = 0;

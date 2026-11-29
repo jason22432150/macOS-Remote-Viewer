@@ -22,6 +22,15 @@ static inline void mrv_bt601_rgb(unsigned y, unsigned u, unsigned v,
     *b = mrv_clip_rgb((298*c + 516*d + 128) / 256);
 }
 
+/* Ten macroblock-aligned bars: nine bits plus parity, unique frame ID
+ * for the bounded sequence experiment. */
+static inline bool mrv_sequence_blue(unsigned id, int x, int width) {
+    unsigned bar = (unsigned)(x / (width / 10));
+    if (bar < 9) return (id >> bar) & 1u;
+    unsigned parity = 0;
+    for (unsigned bit = 0; bit < 9; ++bit) parity ^= (id >> bit) & 1u;
+    return parity != 0;
+}
 static inline bool mrv_rgb_sample(unsigned r, unsigned g, unsigned b,
                                   int x, int width, bool split, bool edge_model) {
     bool blue = split && x >= width / 2;
