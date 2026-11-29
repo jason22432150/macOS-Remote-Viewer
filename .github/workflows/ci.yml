@@ -65,6 +65,12 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_ffmpeg_no_libav_experiment.py'
 
+      - name: Synthetic video pixel oracle regression tests
+        if: success() || failure()
+        run: |
+          xcrun clang -std=c11 -Wall -Wextra -Werror BuildSupport/test-gst-video-oracle.c -o "$RUNNER_TEMP/gst-video-oracle"
+          "$RUNNER_TEMP/gst-video-oracle"
+
   spice-source-audit:
     runs-on: macos-15
     timeout-minutes: 35

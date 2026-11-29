@@ -49,7 +49,7 @@ def main():
     for label, app in variants.items():
         exe = root / (label + "-probe")
         probes[label] = (exe, small.compile_probe(app, exe))
-    rows, controls, default_controls = [], [], []
+    rows, controls, default_controls, nv12_rows, edge_rows = [], [], [], [], []
     for name, codec in cases():
         profile = PROFILES[name]
         path = root / f"{name}-{codec}.fixture"
@@ -78,6 +78,16 @@ def main():
                 default_controls.append({"profile": name, "codec": codec, "variant": label,
                                          "fixture_sha256": sha, **control})
                 print("MRV_HIGH_RES_DEFAULT_CHROMA_CONTROL " + json.dumps(default_controls[-1], sort_keys=True), flush=True)
+                for oracle, target in (("nv12", nv12_rows), ("edge-model", edge_rows)):
+                    check = small.decode(variants[label], exe, libraries, path, codec, decoder,
+                                         root / f"{name}-{codec}-{label}-{decoder}-{oracle}", True, profile,
+                                         oracle=oracle)
+                    if small.ev.digest(path) != sha:
+                        raise ValueError("oracle fixture changed")
+                    target.append({"profile": name, "codec": codec, "variant": label,
+                                   "fixture_sha256": sha, **check})
+                    print("MRV_HIGH_RES_" + ("NV12" if oracle == "nv12" else "RGB_EDGE") +
+                          " " + json.dumps(target[-1], sort_keys=True), flush=True)
         path.unlink()
         # Diagnostic controls never replace or exempt the original split-color gate.
         failed = [r for r in rows if r["profile"] == name and r["codec"] == codec
@@ -100,8 +110,11 @@ def main():
     report = {"schema": 1, "scope": "high-resolution-synthetic-decode-test-only",
               "release_ready": False, "results": rows, "diagnostic_controls": controls,
               "default_chroma_controls": default_controls,
+              "nv12_oracle_results": nv12_rows, "rgb_edge_oracle_results": edge_rows,
+              "strict_rgb_gate": "failed" if any(r["status"] != "decoded" for r in rows) else "passed",
               "limitations": ["30 identical split-color frames per fixture; not real desktop motion or SPICE.",
                               "Strict RGB primary tests explicitly use nearest chroma resampling; default converter controls retain original strict oracle and are reported separately.",
+                              "NV12 and bounded single-column RGB edge checks are additional diagnostic oracles, not a pass of the strict RGB gate.",
                               "Wall time includes pipeline start, drain and pixel verification, not pure decode.",
                               "CPU time is process user+system delta; peak RSS is macOS process lifetime maximum.",
                               "vtdec_hw factory is a hardware-only candidate, not independent GPU utilization proof.",
@@ -109,6 +122,10 @@ def main():
     (root / "high-res-decode-evidence.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     # Preserve all standard baseline/native decode gates. Hardware-only
     # failures remain explicit experimental results, never successful decodes.
+    if len(nv12_rows) != 12 or len(edge_rows) != 12:
+        raise ValueError("incomplete independent oracle coverage")
+    if any(r["status"] != "decoded" for r in nv12_rows + edge_rows if r["decoder"] != "vtdec_hw"):
+        raise ValueError("required independent oracle failed")
     if any(r["status"] != "decoded" for r in rows if r["decoder"] != "vtdec_hw"):
         raise ValueError("required high-resolution decode failed")
 

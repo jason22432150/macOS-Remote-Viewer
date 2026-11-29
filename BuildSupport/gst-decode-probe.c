@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "gst-video-oracle.h"
 
 #define MAX_INPUT (32 * 1024 * 1024)
 
@@ -53,7 +54,9 @@ int main(int argc, char **argv) {
     if (argc != 5 && argc != 9 && argc != 10) return 2;
     gboolean high_res = argc >= 9;
     gboolean nearest = argc == 10 && !strcmp(argv[9], "nearest");
-    if (argc == 10 && !nearest) return 2;
+    gboolean raw_nv12 = argc == 10 && !strcmp(argv[9], "nv12");
+    gboolean edge_model = argc == 10 && !strcmp(argv[9], "edge-model");
+    if (argc == 10 && !nearest && !raw_nv12 && !edge_model) return 2;
     gint width_expected = high_res ? bounded_int(argv[5], 3840) : 64;
     gint height_expected = high_res ? bounded_int(argv[6], 2160) : 48;
     guint frames_expected = high_res ? bounded_int(argv[7], 60) : 6;
@@ -72,9 +75,9 @@ int main(int argc, char **argv) {
     GstElement *src = gst_element_factory_make("appsrc", "src");
     GstElement *parser = strcmp(argv[3], "-") ? gst_element_factory_make(argv[3], "parser") : NULL;
     GstElement *decoder = gst_element_factory_make(argv[4], "decoder");
-    GstElement *convert = gst_element_factory_make("videoconvert", "convert");
+    GstElement *convert = raw_nv12 ? NULL : gst_element_factory_make("videoconvert", "convert");
     GstElement *sink = gst_element_factory_make("appsink", "sink");
-    if (!pipe || !src || (strcmp(argv[3], "-") && !parser) || !decoder || !convert || !sink) return 3;
+    if (!pipe || !src || (strcmp(argv[3], "-") && !parser) || !decoder || (!raw_nv12 && !convert) || !sink) return 3;
     /* A hard RGB edge is a valid oracle only when chroma interpolation is
        explicitly controlled. Do not change the production converter. */
     if (nearest) {
@@ -102,7 +105,8 @@ int main(int argc, char **argv) {
         printf("MRV_CHROMA_RESAMPLER nearest\n");
     }
     GstCaps *caps = gst_caps_from_string(argv[2]);
-    GstCaps *out = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "RGB",
+    const char *expected_format = raw_nv12 ? "NV12" : "RGB";
+    GstCaps *out = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, expected_format,
                                        "width", G_TYPE_INT, width_expected,
                                        "height", G_TYPE_INT, height_expected, NULL);
     if (!caps || !out) return 3;
@@ -110,12 +114,16 @@ int main(int argc, char **argv) {
     g_object_set(sink, "caps", out, "sync", FALSE, "max-buffers", 12u, NULL);
     gst_caps_unref(caps);
     gst_caps_unref(out);
-    gst_bin_add_many(GST_BIN(pipe), src, decoder, convert, sink, NULL);
+    gst_bin_add_many(GST_BIN(pipe), src, decoder, sink, NULL);
+    if (convert) gst_bin_add(GST_BIN(pipe), convert);
     if (parser) gst_bin_add(GST_BIN(pipe), parser);
-    gboolean linked = parser ? gst_element_link_many(src, parser, decoder, convert, sink, NULL)
-                             : gst_element_link_many(src, decoder, convert, sink, NULL);
+    gboolean linked = parser ? gst_element_link_many(src, parser, decoder, NULL)
+                             : gst_element_link(src, decoder);
+    linked = linked && (raw_nv12 ? gst_element_link(decoder, sink)
+                                 : gst_element_link_many(decoder, convert, sink, NULL));
     int code = 4;
     guint count = 0;
+    guint64 validated_samples = 0, blended_pixels = 0;
     const char *stage = "resource-before";
     struct rusage before, after;
     if (getrusage(RUSAGE_SELF, &before)) goto done;
@@ -169,15 +177,50 @@ int main(int argc, char **argv) {
         gboolean valid = gst_structure_get_int(st, "width", &width) &&
                          gst_structure_get_int(st, "height", &height) &&
                          width == width_expected && height == height_expected &&
-                         g_strcmp0(gst_structure_get_string(st, "format"), "RGB") == 0 &&
+                         g_strcmp0(gst_structure_get_string(st, "format"), expected_format) == 0 &&
                          gst_video_info_from_caps(&info, gst_sample_get_caps(sample)) &&
                          gst_video_frame_map(&frame, &info, buf, GST_MAP_READ);
         if (!valid) {
             fprintf(stderr, "MRV_DECODE_DIAG sample frame=%u width=%d height=%d format=%s buffer_bytes=%zu\n",
-                    count, width, height, g_strcmp0(gst_structure_get_string(st, "format"), "RGB") == 0 ? "RGB" : "other",
+                    count, width, height, g_strcmp0(gst_structure_get_string(st, "format"), expected_format) == 0 ? expected_format : "other",
                     (size_t)gst_buffer_get_size(buf));
         }
-        if (valid) {
+        if (valid && raw_nv12) {
+            stage = "nv12-samples";
+            const guint8 *y_plane = GST_VIDEO_FRAME_PLANE_DATA(&frame, 0);
+            const guint8 *uv_plane = GST_VIDEO_FRAME_PLANE_DATA(&frame, 1);
+            gint ys = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+            gint uvs = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 1);
+            valid = y_plane && uv_plane && ys >= width && uvs >= width;
+            for (gint y = 0; valid && y < height; ++y) {
+                for (gint x = 0; x < width; ++x) {
+                    guint sample = y_plane[(gsize)y * ys + x];
+                    guint expected = split && x >= width / 2 ? 41 : 81;
+                    if (!mrv_yuv_sample(sample, expected)) {
+                        fprintf(stderr, "MRV_DECODE_DIAG nv12_y frame=%u x=%d y=%d actual=%u expected=%u\n",
+                                count, x, y, sample, expected);
+                        valid = FALSE;
+                        break;
+                    }
+                    ++validated_samples;
+                }
+            }
+            for (gint y = 0; valid && y < height / 2; ++y) {
+                for (gint x = 0; x < width; x += 2) {
+                    const guint8 *p = uv_plane + (gsize)y * uvs + x;
+                    gboolean blue = split && x >= width / 2;
+                    guint u = blue ? 240 : 90, v = blue ? 110 : 240;
+                    if (!mrv_yuv_sample(p[0], u) || !mrv_yuv_sample(p[1], v)) {
+                        fprintf(stderr, "MRV_DECODE_DIAG nv12_uv frame=%u x=%d y=%d actual=%u,%u expected=%u,%u\n",
+                                count, x, y, p[0], p[1], u, v);
+                        valid = FALSE;
+                        break;
+                    }
+                    validated_samples += 2;
+                }
+            }
+            gst_video_frame_unmap(&frame);
+        } else if (valid) {
             const guint8 *pixels = GST_VIDEO_FRAME_PLANE_DATA(&frame, 0);
             gint stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
             stage = "stride";
@@ -192,7 +235,10 @@ int main(int argc, char **argv) {
                     for (gint x = 0; x < width; ++x) {
                         const guint8 *p = row + 3 * x;
                         gboolean blue = split && x >= width / 2;
-                        if (p[blue ? 2 : 0] < 180 || p[1] > 70 || p[blue ? 0 : 2] > 70) {
+                        gboolean strict = mrv_rgb_sample(p[0], p[1], p[2], x, width, split, FALSE);
+                        gboolean accepted = mrv_rgb_sample(p[0], p[1], p[2], x, width, split, edge_model);
+                        if (!strict && accepted) ++blended_pixels;
+                        if (!accepted) {
                             if (!mismatch)
                                 fprintf(stderr, "MRV_DECODE_DIAG first_pixel frame=%u x=%d y=%d rgb=%u,%u,%u expected=%s stride=%d\n",
                                         count, x, y, p[0], p[1], p[2], blue ? "blue" : "red", stride);
@@ -229,6 +275,10 @@ int main(int argc, char **argv) {
            (unsigned long long)count * width_expected * height_expected, elapsed,
            cpu_us(after.ru_utime) + cpu_us(after.ru_stime) -
            cpu_us(before.ru_utime) - cpu_us(before.ru_stime), (long long)after.ru_maxrss);
+    if (raw_nv12)
+        printf("MRV_NV12_ORACLE samples=%llu\n", (unsigned long long)validated_samples);
+    if (edge_model)
+        printf("MRV_RGB_EDGE_ORACLE blended_pixels=%llu\n", (unsigned long long)blended_pixels);
     code = 0;
 done:
     if (code) {

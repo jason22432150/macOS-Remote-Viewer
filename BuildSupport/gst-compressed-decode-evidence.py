@@ -59,7 +59,7 @@ def compile_probe(app, out):
             raise ValueError("external probe link")
     return libraries
 
-def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split", resampler="default"):
+def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split", resampler="default", oracle="strict-rgb"):
     _, _, caps, parser, *_ = CASES[codec]
     extra = []
     if profile is not None:
@@ -70,7 +70,13 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
         extra = [str(width), str(height), str(frames), pattern]
     if resampler not in ("default", "nearest") or (resampler == "nearest" and profile is None):
         raise ValueError("unknown or unsupported chroma resampler")
-    if resampler == "nearest":
+    if oracle not in ("strict-rgb", "nv12", "edge-model"):
+        raise ValueError("unknown pixel oracle")
+    if oracle != "strict-rgb":
+        if profile is None or pattern != "split" or resampler != "default":
+            raise ValueError("nondefault oracle requires split profile and default resampler")
+        extra.append(oracle)
+    elif resampler == "nearest":
         extra.append("nearest")
     work.mkdir()
     plugins = app / ev.linkage.PLUGIN_PREFIX
@@ -108,8 +114,23 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
     passed = (result.returncode == 0 and valid_metrics and
               (profile is not None or len(matches) == 1) and
               confirmed_resampler == (1 if resampler == "nearest" else 0))
+    oracle_samples = [re.fullmatch(r"MRV_NV12_ORACLE samples=(\d+)", line)
+                      for line in result.stdout.splitlines()]
+    oracle_samples = [int(m[1]) for m in oracle_samples if m]
+    edge_counts = [re.fullmatch(r"MRV_RGB_EDGE_ORACLE blended_pixels=(\d+)", line)
+                   for line in result.stdout.splitlines()]
+    edge_counts = [int(m[1]) for m in edge_counts if m]
+    if oracle == "nv12":
+        passed = passed and oracle_samples == [n*w*h*3//2] and not edge_counts
+    elif oracle == "edge-model":
+        passed = passed and not oracle_samples and len(edge_counts) == 1 and 0 <= edge_counts[0] <= n*h
+    else:
+        passed = passed and not oracle_samples and not edge_counts
     errors = [line[:300] for line in trace if line.startswith("decoder pipeline error:")]
-    return {"decoder": decoder, "chroma_resampler": resampler, "status": "decoded" if passed else "decode-failed",
+    return {"decoder": decoder, "chroma_resampler": resampler, "oracle": oracle,
+            "nv12_samples": oracle_samples[0] if passed and oracle_samples else None,
+            "blended_pixels": edge_counts[0] if passed and edge_counts else None,
+            "status": "decoded" if passed else "decode-failed",
             "exit_code": result.returncode, "elapsed_us": int(matches[0][1]) if passed and profile is None else None,
             "metrics": dict(zip(("frames", "width", "height", "validated_pixels", "wall_us", "cpu_us", "peak_rss_bytes"), values)) if passed else None,
             "pipeline_errors": errors[:3],
