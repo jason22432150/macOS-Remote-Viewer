@@ -25,6 +25,7 @@ git_source = load("homebrew_git_source_evidence", "homebrew-git-source-evidence.
 inline_patch = load("homebrew_inline_patch_evidence", "homebrew-inline-patch-evidence.py")
 review = load("distribution_review", "distribution-review.py")
 local_patch = load("local_patch", "homebrew-local-patch-evidence.py")
+glib_replay = load("glib_replay", "glib-patch-replay.py")
 TARGET = "Contents/Frameworks/" + build.SPICE_CLIENT_DYLIB
 MODIFIED = "modified:spice-gtk@0.43"
 BASE_SPICE = "homebrew:spice-gtk@0.43_1"
@@ -235,9 +236,14 @@ def main():
         if row["component"].startswith("homebrew:"):
             row["inline_patch_evidence"] = inline_rows[row["component"]]
     local_review = local_patch.verify(args.local_patch_evidence, args.baseline_bom, args.native_manifest, args.recipe_evidence)
+    replay = glib_replay.verify(args.baseline_bom, args.native_manifest, args.recipe_evidence,
+                                args.upstream_evidence, args.local_patch_evidence,
+                                source_report=upstream_review, local_report=local_review)
     for row in result["components"]:
         if row["component"] == "homebrew:glib@" + local_review["version"]:
             row["historical_local_patch_candidate"] = local_review
+            row["historical_local_patch_replay"] = replay
+    print("MRV_GLIB_HISTORICAL_PATCH_REPLAY " + json.dumps(replay, sort_keys=True), flush=True)
     result["evidence_sha256"] = {key: digest(getattr(args, key)) for key in (
         "baseline_bom", "candidate_bom", "audit", "notices", "staging",
         "source_evidence", "native_manifest", "recipe_evidence", "cocoa_evidence", "upstream_evidence", "git_evidence", "inline_evidence", "local_patch_evidence")}

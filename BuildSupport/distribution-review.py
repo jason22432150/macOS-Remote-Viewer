@@ -87,6 +87,9 @@ def make_review(inventory, project_licenses):
                 if component.get("historical_local_patch_candidate"):
                     evidence["historical_local_patch_candidate"] = component["historical_local_patch_candidate"]
                     tasks.add("review-historical-local-patch-and-bottle-provenance")
+                    if component.get("historical_local_patch_replay"):
+                        evidence["historical_local_patch_replay"] = component["historical_local_patch_replay"]
+                        tasks.add("review-prefix-substitution-and-bottle-build-inputs")
             if any(x["role"] == "recipe-source-edit-review" for x in plan["review_hints"]):
                 tasks.add("review-formula-source-edits")
             if inline:

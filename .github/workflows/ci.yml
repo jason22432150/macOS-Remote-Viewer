@@ -88,6 +88,10 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_homebrew_local_patch_evidence.py'
 
+      - name: Historical GLib patch replay regression tests
+        if: success() || failure()
+        run: python3 -m unittest discover -s BuildSupport -p 'test_glib_patch_replay.py'
+
   spice-source-audit:
     runs-on: macos-15
     timeout-minutes: 35
