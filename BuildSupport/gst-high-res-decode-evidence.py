@@ -49,7 +49,7 @@ def main():
     for label, app in variants.items():
         exe = root / (label + "-probe")
         probes[label] = (exe, small.compile_probe(app, exe))
-    rows, controls = [], []
+    rows, controls, default_controls = [], [], []
     for name, codec in cases():
         profile = PROFILES[name]
         path = root / f"{name}-{codec}.fixture"
@@ -61,12 +61,23 @@ def main():
         for label, decoder in runs:
             exe, libraries = probes[label]
             result = small.decode(variants[label], exe, libraries, path, codec, decoder,
-                                  root / f"{name}-{codec}-{label}-{decoder}", label == "no-libav", profile)
+                                  root / f"{name}-{codec}-{label}-{decoder}", label == "no-libav", profile,
+                                  resampler="nearest")
             if small.ev.digest(path) != sha:
                 raise ValueError("fixture changed")
             rows.append({"profile": name, "codec": codec, "variant": label,
                          "fixture_sha256": sha, **result})
             print("MRV_HIGH_RES_DECODE " + json.dumps(rows[-1], sort_keys=True), flush=True)
+            # Preserve original default-converter strict test on all twelve
+            # VT paths as separately reported evidence; never count a failure as decoded.
+            if decoder in ("vtdec", "vtdec_hw"):
+                control = small.decode(variants[label], exe, libraries, path, codec, decoder,
+                                       root / f"{name}-{codec}-{label}-{decoder}-default", True, profile)
+                if small.ev.digest(path) != sha:
+                    raise ValueError("default fixture changed")
+                default_controls.append({"profile": name, "codec": codec, "variant": label,
+                                         "fixture_sha256": sha, **control})
+                print("MRV_HIGH_RES_DEFAULT_CHROMA_CONTROL " + json.dumps(default_controls[-1], sort_keys=True), flush=True)
         path.unlink()
         # Diagnostic controls never replace or exempt the original split-color gate.
         failed = [r for r in rows if r["profile"] == name and r["codec"] == codec
@@ -88,7 +99,9 @@ def main():
             control.unlink()
     report = {"schema": 1, "scope": "high-resolution-synthetic-decode-test-only",
               "release_ready": False, "results": rows, "diagnostic_controls": controls,
+              "default_chroma_controls": default_controls,
               "limitations": ["30 identical split-color frames per fixture; not real desktop motion or SPICE.",
+                              "Strict RGB primary tests explicitly use nearest chroma resampling; default converter controls retain original strict oracle and are reported separately.",
                               "Wall time includes pipeline start, drain and pixel verification, not pure decode.",
                               "CPU time is process user+system delta; peak RSS is macOS process lifetime maximum.",
                               "vtdec_hw factory is a hardware-only candidate, not independent GPU utilization proof.",

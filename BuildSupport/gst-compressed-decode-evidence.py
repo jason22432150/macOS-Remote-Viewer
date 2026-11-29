@@ -59,7 +59,7 @@ def compile_probe(app, out):
             raise ValueError("external probe link")
     return libraries
 
-def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split"):
+def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=None, pattern="split", resampler="default"):
     _, _, caps, parser, *_ = CASES[codec]
     extra = []
     if profile is not None:
@@ -68,6 +68,10 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
         if pattern not in ("split", "solid"):
             raise ValueError("unknown diagnostic pattern")
         extra = [str(width), str(height), str(frames), pattern]
+    if resampler not in ("default", "nearest") or (resampler == "nearest" and profile is None):
+        raise ValueError("unknown or unsupported chroma resampler")
+    if resampler == "nearest":
+        extra.append("nearest")
     work.mkdir()
     plugins = app / ev.linkage.PLUGIN_PREFIX
     env = {k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "GST_", "OPENSSL_"))}
@@ -100,9 +104,12 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
     w, h, n = expected
     valid_metrics = (len(values) == 7 and values[:4] == [n, w, h, n*w*h]
                      and values[4] > 0 and values[6] > 0)
-    passed = result.returncode == 0 and valid_metrics and (profile is not None or len(matches) == 1)
+    confirmed_resampler = result.stdout.splitlines().count("MRV_CHROMA_RESAMPLER nearest")
+    passed = (result.returncode == 0 and valid_metrics and
+              (profile is not None or len(matches) == 1) and
+              confirmed_resampler == (1 if resampler == "nearest" else 0))
     errors = [line[:300] for line in trace if line.startswith("decoder pipeline error:")]
-    return {"decoder": decoder, "status": "decoded" if passed else "decode-failed",
+    return {"decoder": decoder, "chroma_resampler": resampler, "status": "decoded" if passed else "decode-failed",
             "exit_code": result.returncode, "elapsed_us": int(matches[0][1]) if passed and profile is None else None,
             "metrics": dict(zip(("frames", "width", "height", "validated_pixels", "wall_us", "cpu_us", "peak_rss_bytes"), values)) if passed else None,
             "pipeline_errors": errors[:3],

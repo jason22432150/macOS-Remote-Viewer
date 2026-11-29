@@ -50,14 +50,17 @@ static void log_caps(GstElement *element, const char *pad_name, const char *labe
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5 && argc != 9) return 2;
-    gint width_expected = argc == 9 ? bounded_int(argv[5], 3840) : 64;
-    gint height_expected = argc == 9 ? bounded_int(argv[6], 2160) : 48;
-    guint frames_expected = argc == 9 ? bounded_int(argv[7], 60) : 6;
-    gboolean split = argc == 9 && !strcmp(argv[8], "split");
-    gboolean solid = argc == 9 && !strcmp(argv[8], "solid");
+    if (argc != 5 && argc != 9 && argc != 10) return 2;
+    gboolean high_res = argc >= 9;
+    gboolean nearest = argc == 10 && !strcmp(argv[9], "nearest");
+    if (argc == 10 && !nearest) return 2;
+    gint width_expected = high_res ? bounded_int(argv[5], 3840) : 64;
+    gint height_expected = high_res ? bounded_int(argv[6], 2160) : 48;
+    guint frames_expected = high_res ? bounded_int(argv[7], 60) : 6;
+    gboolean split = high_res && !strcmp(argv[8], "split");
+    gboolean solid = high_res && !strcmp(argv[8], "solid");
     if (!width_expected || !height_expected || !frames_expected ||
-        width_expected % 4 || height_expected % 2 || (argc == 9 && !split && !solid)) return 2;
+        width_expected % 4 || height_expected % 2 || (high_res && !split && !solid)) return 2;
     struct stat input_stat;
     if (stat(argv[1], &input_stat) || !S_ISREG(input_stat.st_mode) ||
         input_stat.st_size <= 0 || input_stat.st_size > MAX_INPUT) return 2;
@@ -72,6 +75,32 @@ int main(int argc, char **argv) {
     GstElement *convert = gst_element_factory_make("videoconvert", "convert");
     GstElement *sink = gst_element_factory_make("appsink", "sink");
     if (!pipe || !src || (strcmp(argv[3], "-") && !parser) || !decoder || !convert || !sink) return 3;
+    /* A hard RGB edge is a valid oracle only when chroma interpolation is
+       explicitly controlled. Do not change the production converter. */
+    if (nearest) {
+        GParamSpec *property = g_object_class_find_property(G_OBJECT_GET_CLASS(convert), "chroma-resampler");
+        if (!property || !G_IS_PARAM_SPEC_ENUM(property) ||
+            !(property->flags & G_PARAM_WRITABLE) || !(property->flags & G_PARAM_READABLE)) {
+            fprintf(stderr, "MRV_DECODE_DIAG nearest property unavailable\n");
+            return 3;
+        }
+        GEnumClass *klass = g_type_class_ref(G_PARAM_SPEC_VALUE_TYPE(property));
+        const GEnumValue *value = g_enum_get_value_by_nick(klass, "nearest");
+        if (!value) {
+            g_type_class_unref(klass);
+            fprintf(stderr, "MRV_DECODE_DIAG nearest enum unavailable\n");
+            return 3;
+        }
+        gint requested = value->value, actual = -1;
+        g_object_set(convert, "chroma-resampler", requested, NULL);
+        g_object_get(convert, "chroma-resampler", &actual, NULL);
+        g_type_class_unref(klass);
+        if (actual != requested) {
+            fprintf(stderr, "MRV_DECODE_DIAG nearest readback mismatch\n");
+            return 3;
+        }
+        printf("MRV_CHROMA_RESAMPLER nearest\n");
+    }
     GstCaps *caps = gst_caps_from_string(argv[2]);
     GstCaps *out = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "RGB",
                                        "width", G_TYPE_INT, width_expected,
