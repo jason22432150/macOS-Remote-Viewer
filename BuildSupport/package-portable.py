@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -649,24 +650,35 @@ def create_compressed_dmg(*, source: Path, destination: Path, volume_name: str) 
     不會顯示成資料夾，拖放後常以為沒裝進去。hdiutil 在 macOS 27 已標示
     deprecated，但目前仍是唯一能指定 HFS+ 安裝映像的穩定做法。
     """
-    if destination.exists():
-        destination.unlink()
-    run(
-        [
-            "hdiutil",
-            "create",
-            "-volname",
-            volume_name,
-            "-srcfolder",
-            str(source),
-            "-ov",
-            "-format",
-            "UDZO",
-            "-fs",
-            "HFS+",
-            str(destination),
-        ]
-    )
+    args = [
+        "hdiutil", "create", "-volname", volume_name,
+        "-srcfolder", str(source), "-ov", "-format", "UDZO",
+        "-fs", "HFS+", str(destination),
+    ]
+    # DiskImages can transiently report EBUSY on hosted macOS runners.
+    # Retry only this exact diagnostic, never a generic packaging failure.
+    for attempt in range(3):
+        destination.unlink(missing_ok=True)
+        completed = subprocess.run(args, check=False, capture_output=True, text=True)
+        if completed.stdout:
+            print(completed.stdout, end="", flush=True)
+        if completed.stderr:
+            print(completed.stderr, end="", file=sys.stderr, flush=True)
+        if completed.returncode == 0:
+            if not destination.is_file() or destination.is_symlink() or destination.stat().st_size == 0:
+                raise BundleError("hdiutil succeeded without a nonempty regular DMG")
+            return
+        destination.unlink(missing_ok=True)
+        busy = any(line.strip() == "hdiutil: create failed - Resource busy"
+                   for line in completed.stderr.splitlines())
+        if not busy or attempt == 2:
+            raise BundleError(
+                f"hdiutil create failed ({completed.returncode}), attempt {attempt + 1}: "
+                f"{completed.stderr.strip()}"
+            )
+        delay = (2, 5)[attempt]
+        print(f"Transient DMG resource busy; retrying in {delay}s", file=sys.stderr, flush=True)
+        time.sleep(delay)
 
 
 def make_dmg(app: Path, dist_dir: Path, bom_path: Path, *, candidate_test_only: bool = False) -> Path:

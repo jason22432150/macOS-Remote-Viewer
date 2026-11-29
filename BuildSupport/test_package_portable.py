@@ -65,6 +65,57 @@ STAGE_SPEC.loader.exec_module(stage)
 
 
 class PortablePackagingTests(unittest.TestCase):
+    def test_dmg_busy_retries_clean_partial_output_then_succeeds(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "stage"
+            source.mkdir()
+            destination = root / "image.dmg"
+            outcomes = iter([1, 1, 0])
+
+            def create(args, **kwargs):
+                self.assertFalse(destination.exists())
+                code = next(outcomes)
+                destination.write_bytes(b"partial" if code else b"complete")
+                return pack.subprocess.CompletedProcess(
+                    args, code, "", "hdiutil: create failed - Resource busy\n" if code else "")
+
+            with patch.object(pack.subprocess, "run", side_effect=create) as run, \
+                 patch.object(pack.time, "sleep") as sleep:
+                pack.create_compressed_dmg(source=source, destination=destination, volume_name="Test")
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual([call.args for call in sleep.call_args_list], [(2,), (5,)])
+            self.assertEqual(destination.read_bytes(), b"complete")
+
+    def test_dmg_other_error_fails_immediately_and_busy_is_bounded(self):
+        for diagnostic, expected_calls in [
+            ("hdiutil: create failed - Permission denied", 1),
+            ("hdiutil: create failed - Resource busy", 3),
+        ]:
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                destination = root / "image.dmg"
+
+                def create(args, **kwargs):
+                    destination.write_bytes(b"partial")
+                    return pack.subprocess.CompletedProcess(args, 1, "", diagnostic)
+
+                with patch.object(pack.subprocess, "run", side_effect=create) as run, \
+                     patch.object(pack.time, "sleep") as sleep:
+                    with self.assertRaisesRegex(pack.BundleError, diagnostic):
+                        pack.create_compressed_dmg(source=root, destination=destination, volume_name="Test")
+                self.assertEqual(run.call_count, expected_calls)
+                self.assertEqual(sleep.call_count, expected_calls - 1)
+                self.assertFalse(destination.exists())
+
+    def test_dmg_success_without_output_is_rejected(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            with patch.object(pack.subprocess, "run", return_value=
+                              pack.subprocess.CompletedProcess([], 0, "", "")):
+                with self.assertRaisesRegex(pack.BundleError, "without a nonempty regular DMG"):
+                    pack.create_compressed_dmg(source=root, destination=root / "image.dmg", volume_name="Test")
+
     def test_prepared_meson_wraplock_remains_subject_to_integrity_gate(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
