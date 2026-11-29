@@ -9,6 +9,19 @@ static inline bool mrv_yuv_sample(unsigned sample, unsigned expected) {
     return abs((int)sample - (int)expected) <= 12;
 }
 
+/* Independent limited-range BT.601 nearest-chroma reference conversion.
+ * Inputs are already verified 8-bit NV12 samples. This is not the app renderer. */
+static inline unsigned mrv_clip_rgb(int value) {
+    return value < 0 ? 0u : value > 255 ? 255u : (unsigned)value;
+}
+static inline void mrv_bt601_rgb(unsigned y, unsigned u, unsigned v,
+                                 unsigned *r, unsigned *g, unsigned *b) {
+    int c = (int)y - 16, d = (int)u - 128, e = (int)v - 128;
+    *r = mrv_clip_rgb((298*c + 409*e + 128) / 256);
+    *g = mrv_clip_rgb((298*c - 100*d - 208*e + 128) / 256);
+    *b = mrv_clip_rgb((298*c + 516*d + 128) / 256);
+}
+
 static inline bool mrv_rgb_sample(unsigned r, unsigned g, unsigned b,
                                   int x, int width, bool split, bool edge_model) {
     bool blue = split && x >= width / 2;

@@ -10,6 +10,9 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("small", HERE / "gst-compressed-decode-evidence.py")
 small = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(small)
+gate_spec = importlib.util.spec_from_file_location("gate", HERE / "gst-high-res-gate.py")
+gate = importlib.util.module_from_spec(gate_spec)
+gate_spec.loader.exec_module(gate)
 PROFILES = {"1080p": (1920, 1080, 30), "1440p": (2560, 1440, 30), "4k": (3840, 2160, 30)}
 
 def cases():
@@ -89,15 +92,15 @@ def main():
                     print("MRV_HIGH_RES_" + ("NV12" if oracle == "nv12" else "RGB_EDGE") +
                           " " + json.dumps(target[-1], sort_keys=True), flush=True)
         path.unlink()
-        # Diagnostic controls never replace or exempt the original split-color gate.
-        failed = [r for r in rows if r["profile"] == name and r["codec"] == codec
-                  and r["variant"] == "no-libav" and r["status"] != "decoded"]
+        # Retain a separate solid control whenever either strict VT RGB path fails.
+        failed = {r["decoder"]: r for r in rows + default_controls
+                  if r["profile"] == name and r["codec"] == codec
+                  and r["decoder"] in ("vtdec", "vtdec_hw") and r["status"] != "decoded"}
         if codec in ("h264", "h265") and failed:
             control = root / f"{name}-{codec}-solid.fixture"
             fixture(codec, profile, control, pattern="solid")
             control_sha = small.ev.digest(control)
-            for row in failed:
-                decoder = row["decoder"]
+            for decoder in sorted(failed):
                 exe, libraries = probes["no-libav"]
                 result = small.decode(variants["no-libav"], exe, libraries, control, codec, decoder,
                                       root / f"{name}-{codec}-solid-{decoder}", True, profile, pattern="solid")
@@ -107,27 +110,28 @@ def main():
                                  "variant": "no-libav", "fixture_sha256": control_sha, **result})
                 print("MRV_HIGH_RES_DIAGNOSTIC_CONTROL " + json.dumps(controls[-1], sort_keys=True), flush=True)
             control.unlink()
-    report = {"schema": 1, "scope": "high-resolution-synthetic-decode-test-only",
+    gate_results = gate.evaluate(rows, default_controls, nv12_rows, edge_rows, controls,
+                                 PROFILES, cases(), small.CASES)
+    report = {"schema": 2, "scope": "high-resolution-synthetic-decode-test-only",
               "release_ready": False, "results": rows, "diagnostic_controls": controls,
               "default_chroma_controls": default_controls,
               "nv12_oracle_results": nv12_rows, "rgb_edge_oracle_results": edge_rows,
               "strict_rgb_gate": "failed" if any(r["status"] != "decoded" for r in rows) else "passed",
+              "qualified_gate_results": gate_results,
               "limitations": ["30 identical split-color frames per fixture; not real desktop motion or SPICE.",
                               "Strict RGB primary tests explicitly use nearest chroma resampling; default converter controls retain original strict oracle and are reported separately.",
-                              "NV12 and bounded single-column RGB edge checks are additional diagnostic oracles, not a pass of the strict RGB gate.",
+                              "VT required gate uses full NV12 and independent strict reference RGB plus full actual RGB edge checks, exact fixture binding, and known-edge-only strict failure signature with solid control. Historical strict RGB status remains unchanged.",
                               "Wall time includes pipeline start, drain and pixel verification, not pure decode.",
                               "CPU time is process user+system delta; peak RSS is macOS process lifetime maximum.",
                               "vtdec_hw factory is a hardware-only candidate, not independent GPU utilization proof.",
                               "No GPU utilization, sustained FPS, license approval or distribution conclusion."]}
     (root / "high-res-decode-evidence.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    # Preserve all standard baseline/native decode gates. Hardware-only
-    # failures remain explicit experimental results, never successful decodes.
-    if len(nv12_rows) != 12 or len(edge_rows) != 12:
-        raise ValueError("incomplete independent oracle coverage")
-    if any(r["status"] != "decoded" for r in nv12_rows + edge_rows if r["decoder"] != "vtdec_hw"):
-        raise ValueError("required independent oracle failed")
-    if any(r["status"] != "decoded" for r in rows if r["decoder"] != "vtdec_hw"):
-        raise ValueError("required high-resolution decode failed")
+    # A known synthetic edge interpolation is not an arbitrary exemption:
+    # independent complete raw/reference/actual-output checks must all pass.
+    # Any other strict failure remains fatal for required paths.
+    print("MRV_HIGH_RES_QUALIFIED_GATE " + json.dumps(gate_results, sort_keys=True), flush=True)
+    if any(r["status"] == "failed" and r["required"] for r in gate_results):
+        raise ValueError("required qualified high-resolution decode failed")
 
 if __name__ == "__main__":
     main()

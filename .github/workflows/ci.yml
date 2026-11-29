@@ -70,6 +70,7 @@ jobs:
         run: |
           xcrun clang -std=c11 -Wall -Wextra -Werror BuildSupport/test-gst-video-oracle.c -o "$RUNNER_TEMP/gst-video-oracle"
           "$RUNNER_TEMP/gst-video-oracle"
+          python3 -m unittest discover -s BuildSupport -p 'test_gst_high_res_gate.py'
 
   spice-source-audit:
     runs-on: macos-15

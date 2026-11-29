@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
                                  : gst_element_link_many(decoder, convert, sink, NULL));
     int code = 4;
     guint count = 0;
-    guint64 validated_samples = 0, blended_pixels = 0;
+    guint64 validated_samples = 0, blended_pixels = 0, reference_pixels = 0;
     const char *stage = "resource-before";
     struct rusage before, after;
     if (getrusage(RUSAGE_SELF, &before)) goto done;
@@ -203,6 +203,16 @@ int main(int argc, char **argv) {
                         break;
                     }
                     ++validated_samples;
+                    const guint8 *uv = uv_plane + (gsize)(y / 2) * uvs + (x & ~1);
+                    unsigned r, g, b;
+                    mrv_bt601_rgb(sample, uv[0], uv[1], &r, &g, &b);
+                    if (!mrv_rgb_sample(r, g, b, x, width, split, FALSE)) {
+                        fprintf(stderr, "MRV_DECODE_DIAG reference_rgb frame=%u x=%d y=%d rgb=%u,%u,%u\n",
+                                count, x, y, r, g, b);
+                        valid = FALSE;
+                        break;
+                    }
+                    ++reference_pixels;
                 }
             }
             for (gint y = 0; valid && y < height / 2; ++y) {
@@ -275,8 +285,10 @@ int main(int argc, char **argv) {
            (unsigned long long)count * width_expected * height_expected, elapsed,
            cpu_us(after.ru_utime) + cpu_us(after.ru_stime) -
            cpu_us(before.ru_utime) - cpu_us(before.ru_stime), (long long)after.ru_maxrss);
-    if (raw_nv12)
+    if (raw_nv12) {
         printf("MRV_NV12_ORACLE samples=%llu\n", (unsigned long long)validated_samples);
+        printf("MRV_NV12_REFERENCE_RGB pixels=%llu\n", (unsigned long long)reference_pixels);
+    }
     if (edge_model)
         printf("MRV_RGB_EDGE_ORACLE blended_pixels=%llu\n", (unsigned long long)blended_pixels);
     code = 0;

@@ -120,15 +120,20 @@ def decode(app, exe, libraries, path, codec, decoder, work, reduced, profile=Non
     edge_counts = [re.fullmatch(r"MRV_RGB_EDGE_ORACLE blended_pixels=(\d+)", line)
                    for line in result.stdout.splitlines()]
     edge_counts = [int(m[1]) for m in edge_counts if m]
+    reference_counts = [re.fullmatch(r"MRV_NV12_REFERENCE_RGB pixels=(\d+)", line)
+                        for line in result.stdout.splitlines()]
+    reference_counts = [int(m[1]) for m in reference_counts if m]
     if oracle == "nv12":
-        passed = passed and oracle_samples == [n*w*h*3//2] and not edge_counts
+        passed = (passed and oracle_samples == [n*w*h*3//2] and
+                  reference_counts == [n*w*h] and not edge_counts)
     elif oracle == "edge-model":
-        passed = passed and not oracle_samples and len(edge_counts) == 1 and 0 <= edge_counts[0] <= n*h
+        passed = passed and not oracle_samples and not reference_counts and len(edge_counts) == 1 and 0 <= edge_counts[0] <= n*h
     else:
-        passed = passed and not oracle_samples and not edge_counts
+        passed = passed and not oracle_samples and not reference_counts and not edge_counts
     errors = [line[:300] for line in trace if line.startswith("decoder pipeline error:")]
     return {"decoder": decoder, "chroma_resampler": resampler, "oracle": oracle,
             "nv12_samples": oracle_samples[0] if passed and oracle_samples else None,
+            "reference_rgb_pixels": reference_counts[0] if passed and reference_counts else None,
             "blended_pixels": edge_counts[0] if passed and edge_counts else None,
             "status": "decoded" if passed else "decode-failed",
             "exit_code": result.returncode, "elapsed_us": int(matches[0][1]) if passed and profile is None else None,

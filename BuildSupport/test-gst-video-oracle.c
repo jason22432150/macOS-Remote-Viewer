@@ -17,5 +17,14 @@ int main(void) {
     assert(mrv_yuv_sample(93, 81));
     assert(!mrv_yuv_sample(94, 81));
     assert(!mrv_yuv_sample(240, 90));
+    unsigned r, g, b;
+    mrv_bt601_rgb(81, 90, 240, &r, &g, &b);
+    assert(r == 255 && g == 0 && b == 0);
+    mrv_bt601_rgb(41, 240, 110, &r, &g, &b);
+    assert(r == 0 && g == 0 && b == 255);
+    mrv_bt601_rgb(16, 128, 128, &r, &g, &b);
+    assert(r == 0 && g == 0 && b == 0);
+    mrv_bt601_rgb(235, 128, 128, &r, &g, &b);
+    assert(r == 255 && g == 255 && b == 255);
     puts("MRV_VIDEO_ORACLE_TEST_OK");
 }
