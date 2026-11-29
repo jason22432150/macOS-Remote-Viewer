@@ -22,6 +22,27 @@ public struct HotKeyChord: Equatable, Sendable, Hashable {
         self.symbol = symbol
     }
 
+    /// Mac keycap names for user-facing mouse release instructions.
+    /// Preserve virt-viewer displayName for existing callers.
+    public var macDisplayName: String {
+        var parts: [String] = []
+        if control { parts.append("Control") }
+        if option { parts.append("Option") }
+        if shift { parts.append("Shift") }
+        if command { parts.append("Command") }
+        parts.append(symbol.displayName)
+        return parts.joined(separator: " + ")
+    }
+
+    /// InputRouter currently maps F1–F12 and does not match unnamed keys.
+    public var hasSupportedMacSymbol: Bool {
+        switch symbol {
+        case .function(let number): return (1...12).contains(number)
+        case .unnamed: return false
+        default: return true
+        }
+    }
+
     public var displayName: String {
         var parts: [String] = []
         if control { parts.append("Ctrl") }

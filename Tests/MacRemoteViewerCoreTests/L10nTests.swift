@@ -39,6 +39,36 @@ final class L10nTests: XCTestCase {
         )
     }
 
+    func testMouseReleaseInstructionsUseActualSessionShortcutInBothLanguages() throws {
+        let fullscreen = try HotKeyParser.parse("Shift+F11")
+        let standard = try HotKeyParser.parse("Ctrl+Alt+R")
+        let custom = try HotKeyParser.parse("Ctrl+Shift+F9")
+        XCTAssertEqual(standard.displayName, "Ctrl+Alt+R")
+        XCTAssertEqual(standard.macDisplayName, "Control + Option + R")
+        for language in [AppLanguage.zhHant, .english] {
+            let original = L10n.mouseReleaseInstructions(standard, fullscreen: fullscreen, language: language)
+            XCTAssertTrue(original.contains("Control + Option + R"))
+            XCTAssertTrue(original.contains("Command + Tab"))
+            let changed = L10n.mouseReleaseInstructions(custom, fullscreen: fullscreen, language: language)
+            XCTAssertTrue(changed.contains("Control + Shift + F9"))
+            XCTAssertFalse(changed.contains("Control + Option + R"))
+            XCTAssertTrue(changed.contains(L10n.string(.releasePointer, language: language)))
+        }
+    }
+
+    func testMouseReleaseInstructionsDoNotPromiseUnsupportedOrConflictingShortcuts() throws {
+        let fullscreen = try HotKeyParser.parse("Shift+F11")
+        for shortcut in ["Ctrl+F24", "Ctrl+UnknownKey", "Shift+F11", "Cmd+Q"] {
+            let release = try HotKeyParser.parse(shortcut)
+            for language in [AppLanguage.zhHant, .english] {
+                let text = L10n.mouseReleaseInstructions(release, fullscreen: fullscreen, language: language)
+                XCTAssertTrue(text.contains(L10n.string(.mouseReleaseUnsupported, language: language)))
+                XCTAssertTrue(text.contains("Command + Tab"))
+                XCTAssertFalse(text.contains(release.macDisplayName))
+            }
+        }
+    }
+
     func testFormatInsertsSafeFieldName() {
         let chinese = L10n.string(.errorMissingField, language: .zhHant, "host")
         let english = L10n.string(.errorMissingField, language: .english, "host")

@@ -98,7 +98,8 @@ bash BuildSupport/build-personal.sh
 - 第一次請先從「應用程式」打開 App 一次，讓 Launch Services 註冊 `.vv`
 - 之後即可雙擊 PVE 下載的 `.vv`；若仍開錯 App，在 Finder 資訊視窗「打開方式」指定 **Mac Remote Viewer** 並「全部更改」
 - 也可拖放到視窗或 Dock 圖示，或用選單「開啟 .vv…」
-- 快捷鍵依連線檔：全螢幕、釋放游標、`Ctrl+Alt+Ins` 傳送 `Ctrl+Alt+Del`（不是原組合）
+- 快捷鍵依連線檔：全螢幕、釋放游標、`Ctrl+Alt+Ins` 傳送 `Ctrl+Alt+Del`（不是原組合）。
+- 遠端畫面上方持續顯示目前連線的滑鼠／鍵盤釋放快捷鍵（預設 `Control + Option + R`），適用絕對與相對滑鼠。若快捷鍵無效，按 `Command + Tab` 切換 App，或選擇「工作階段 → 釋放滑鼠／鍵盤」。重新點擊遠端畫面即可恢復控制。相對滑鼠可切換回絕對滑鼠以解除相對擷取。
 - 剪貼簿由 CocoaSpice／spice-vdagent 自動雙向同步；Guest 需安裝 spice-vdagent
 - 依視窗調整 guest 解析度也走 vdagent。Windows 通常會立刻改；Linux（尤其 Kali 預設 XFCE）常只更新 xrandr 可用模式、桌面不套用。可在 guest 執行 `xrandr --output Virtual-1 --auto`，或在設定改選固定解析度
 

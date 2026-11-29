@@ -11,6 +11,15 @@ struct RemoteSessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
+            if controller.state == .connected, let instructions = mouseReleaseInstructions {
+                Label(instructions, systemImage: "keyboard")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            }
             ZStack {
                 RemoteDisplayView(
                     controller: controller,
@@ -52,6 +61,12 @@ struct RemoteSessionView: View {
         }
     }
 
+    private var mouseReleaseInstructions: String? {
+        guard let profile = controller.profile else { return nil }
+        return L10n.mouseReleaseInstructions(profile.releaseCursor, fullscreen: profile.toggleFullscreen,
+                                             language: language)
+    }
+
     private var toolbar: some View {
         HStack {
             Button(L10n.string(.close, language: language)) { model.closeSession(controller.sessionID) }
@@ -62,7 +77,8 @@ struct RemoteSessionView: View {
                 controller.setRelativeMouseMode(!controller.relativeMouseRequested)
             }
             .disabled(controller.state != .connected)
-            .help(L10n.string(.relativeMouseHelp, language: language))
+            .help([L10n.string(.relativeMouseHelp, language: language), mouseReleaseInstructions]
+                .compactMap { $0 }.joined(separator: "\n"))
             Button(L10n.string(.fullscreen, language: language)) { NSApp.keyWindow?.toggleFullScreen(nil) }
         }
         .padding(8)

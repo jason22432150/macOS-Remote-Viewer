@@ -23,6 +23,9 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case relativeMouseOn
     case relativeMouseOff
     case relativeMouseHelp
+    case mouseReleaseShortcut
+    case mouseReleaseUnsupported
+    case mouseReleaseRecovery
     case statusDisconnecting
     case statusDisconnected
     case statusFailed
@@ -109,6 +112,19 @@ public enum L10n {
         return String(format: template, locale: language.locale, arguments: args)
     }
 
+    /// Display the current session's configured shortcut, never a guessed default.
+    public static func mouseReleaseInstructions(_ release: HotKeyChord, fullscreen: HotKeyChord,
+                                                language: AppLanguage) -> String {
+        let shortcut: String
+        if release.hasSupportedMacSymbol && release != fullscreen &&
+            release != HotKeyChord(command: true, symbol: .character("Q")) {
+            shortcut = string(.mouseReleaseShortcut, language: language, release.macDisplayName)
+        } else {
+            shortcut = string(.mouseReleaseUnsupported, language: language)
+        }
+        return shortcut + " " + string(.mouseReleaseRecovery, language: language)
+    }
+
     public static func hasTranslation(_ key: L10nKey, language: AppLanguage) -> Bool {
         tables[language]?[key] != nil
     }
@@ -146,7 +162,10 @@ public enum L10n {
         .firstFrameDelayed: "首幀延遲（可切回前景確認）",
         .relativeMouseOn: "相對滑鼠",
         .relativeMouseOff: "絕對滑鼠",
-        .relativeMouseHelp: "要求 SPICE Server Mouse Mode；伺服器接受後，點擊遠端畫面擷取游標。使用連線檔的釋放快捷鍵或切換視窗即可釋放。",
+        .relativeMouseHelp: "相對滑鼠：伺服器接受後，點擊遠端畫面擷取游標。切換回絕對滑鼠可解除相對擷取。",
+        .mouseReleaseShortcut: "釋放滑鼠／鍵盤：%@。",
+        .mouseReleaseUnsupported: "此連線指定的釋放快捷鍵不支援或與其他操作衝突。",
+        .mouseReleaseRecovery: "若快捷鍵無效，按 Command + Tab 切換 App，或使用「工作階段 → 釋放滑鼠／鍵盤」。點擊遠端畫面可重新控制。",
         .statusDisconnecting: "中斷中",
         .statusDisconnected: "已斷線",
         .statusFailed: "失敗",
@@ -247,7 +266,10 @@ public enum L10n {
         .firstFrameDelayed: "First frame delayed (check foreground)",
         .relativeMouseOn: "Relative mouse",
         .relativeMouseOff: "Absolute mouse",
-        .relativeMouseHelp: "Request SPICE server mouse mode; click the remote display after the server accepts it to capture. Use the connection file release shortcut or switch windows to release.",
+        .relativeMouseHelp: "Relative mouse: click the remote display to capture after the server accepts the request. Switch back to absolute mouse to end relative capture.",
+        .mouseReleaseShortcut: "Release mouse and keyboard: %@.",
+        .mouseReleaseUnsupported: "The configured release shortcut is unsupported or conflicts with another action.",
+        .mouseReleaseRecovery: "If the shortcut does not work, switch apps with Command + Tab, or choose Session → Release mouse and keyboard. Click the remote display to regain control.",
         .statusDisconnecting: "Disconnecting",
         .statusDisconnected: "Disconnected",
         .statusFailed: "Failed",
