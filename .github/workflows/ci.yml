@@ -9,6 +9,10 @@ on:
         description: 'Run extended source/distribution audit and duplicate stress experiments'
         type: boolean
         default: false
+      personal_build:
+        description: 'Run the complete local personal build script (no DMG upload)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,6 +22,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  personal-build:
+    # Opt-in only: do not duplicate all packaging work on every routine push.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.personal_build) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[personal-build]')) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install native build prerequisites
+        run: brew install pkgconf spice-gtk glib gstreamer meson ninja gettext gobject-introspection vala
+      - name: Execute complete personal build from committed snapshot
+        run: |
+          bash BuildSupport/build-personal.sh
+          set -- build/personal-*/install
+          test "$#" -eq 1
+          test -d "$1"
+          cd "$1"
+          test "$(cat source-commit.txt)" = "$GITHUB_SHA"
+          set -- *.dmg
+          test "$#" -eq 1
+          test -f "$1"
+          shasum -a 256 -c *.dmg.sha256 *.bom.json.sha256
+          hdiutil verify "$1"
+          echo "MRV_PERSONAL_WRAPPER_CI_OK"
+      # Intentionally no upload-artifact step for the personal install image.
+
   core:
     runs-on: macos-15
     timeout-minutes: 20

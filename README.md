@@ -67,7 +67,7 @@ bash BuildSupport/build-personal.sh
 影響：下載鎖定來源與 Python 建置依賴，只寫入 build/personal-*，不執行 sudo、不修改 Homebrew、不安裝 App、不上傳。
 預期：成功後顯示 MRV_PERSONAL_BUILD_OK 及 build/personal-*/install/ 內的 DMG、SHA-256 和 SBOM。失敗時保留工作目錄供診斷；勿把真實 .vv 或密碼提交到 Git。
 
-例行 CI 保留核心、TLS、接收限制、精簡版完整 SPICE Runtime、影像解碼與打包測試；需要完整第三方來源及重複壓力實驗時，手動執行 CI 並啟用 full_audit。舊版完整稽核工具仍保留。
+例行 CI 保留核心、TLS、接收限制、精簡版完整 SPICE Runtime、影像解碼與打包測試；需要完整第三方來源及重複壓力實驗時，手動執行 CI 並啟用 full_audit。舊版完整稽核工具仍保留。需要從頭驗證本機建置腳本時，手動執行同一 CI 並啟用 personal_build；該工作不會上傳個人安裝 DMG。一般 push 不重複執行這個工作，除非 commit 訊息明確含 `[personal-build]`。
 
 ## 歷史預覽打包流程（非目前個人使用目標）
 

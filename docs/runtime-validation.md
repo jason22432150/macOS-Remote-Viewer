@@ -703,3 +703,8 @@ User explicitly limited project to personal use. CI #46252012905 on 3599a82 all 
 ## Bounded retry for transient DMG creation failure
 
 Routine CI #46256628917 on 41152d3: core, app and source audit green; runtime stopped before validation at hdiutil create (Resource busy). Retry only the exact hdiutil busy diagnostic, maximum three attempts with 2/5-second delays; remove partial output between attempts, reject missing/empty/symlink output even on exit zero, fail immediately on other errors. Preserve image format and all signature, checksum, mount and runtime gates. Add mocked regression tests for recovery, exhaustion, immediate unrelated failure and missing successful output. Root cause of runner EBUSY not proven; real macOS validation pending. No merge or release.
+
+
+## End-to-end personal build wrapper gate
+
+CI #46258234094 on d0ca18a all four routine jobs green, including bounded DMG retry regression tests and final pruned runtime, four native compressed-wire cases, 24 session churn, 120-second soak and 4K resize. No real PVE validation yet. Add opt-in personal_build job to existing CI (manual input or explicit [personal-build] commit marker) to run the complete local wrapper from a committed snapshot on ARM64 macOS, then independently check output commit, DMG/SBOM hashes and hdiutil verify. No install image upload. Move strict dependency preflight inside the archived snapshot and preserve explicit DEVELOPER_DIR override. Routine CI unchanged; first wrapper run pending. No main merge/release.

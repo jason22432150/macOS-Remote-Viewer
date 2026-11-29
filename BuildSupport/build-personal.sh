@@ -6,7 +6,7 @@ cd "$ROOT"
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     echo "需要原生 Apple Silicon macOS，請勿使用 Rosetta。" >&2; exit 1
 fi
-if [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
+if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 for tool in git python3 brew pkg-config xcodebuild xcrun meson ninja valac hdiutil ditto; do
@@ -14,7 +14,6 @@ for tool in git python3 brew pkg-config xcodebuild xcrun meson ninja valac hdiut
 done
 python3 -c 'import tomllib; import hashlib; assert hasattr(hashlib, "file_digest")'
 xcodebuild -version
-python3 BuildSupport/check-dependencies.py --strict
 revision="$(git rev-parse --verify HEAD)"
 mkdir -p "$ROOT/build"
 out="$(mktemp -d "$ROOT/build/personal-XXXXXXXX")"
@@ -25,6 +24,7 @@ git archive --format=tar "$revision" | tar -xf - -C "$checkout"
 cd "$checkout"
 export GITHUB_SHA="$revision"
 support="$checkout/BuildSupport"
+python3 "$support/check-dependencies.py" --strict
 audit="$out/spice-source-audit"
 native="$out/spice-candidate-build"
 baseline="$out/baseline-preview"
