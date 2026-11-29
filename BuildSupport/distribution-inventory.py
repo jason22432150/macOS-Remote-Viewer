@@ -24,6 +24,7 @@ upstream = load("homebrew_upstream_evidence", "homebrew-upstream-evidence.py")
 git_source = load("homebrew_git_source_evidence", "homebrew-git-source-evidence.py")
 inline_patch = load("homebrew_inline_patch_evidence", "homebrew-inline-patch-evidence.py")
 review = load("distribution_review", "distribution-review.py")
+local_patch = load("local_patch", "homebrew-local-patch-evidence.py")
 TARGET = "Contents/Frameworks/" + build.SPICE_CLIENT_DYLIB
 MODIFIED = "modified:spice-gtk@0.43"
 BASE_SPICE = "homebrew:spice-gtk@0.43_1"
@@ -177,6 +178,7 @@ def main():
     args.upstream_evidence = only(args.baseline, upstream.ARCHIVE)
     args.git_evidence = only(args.baseline, git_source.ARCHIVE)
     args.inline_evidence = only(args.baseline, inline_patch.ARCHIVE)
+    args.local_patch_evidence = only(args.baseline, local_patch.ARCHIVE)
     args.source_evidence = only(args.candidate, build.SOURCE_BUNDLE)
     # There are two intentional identical staging report copies; the root
     # report is the uploaded evidence contract, not a recursive lookup.
@@ -232,9 +234,13 @@ def main():
     for row in result["components"]:
         if row["component"].startswith("homebrew:"):
             row["inline_patch_evidence"] = inline_rows[row["component"]]
+    local_review = local_patch.verify(args.local_patch_evidence, args.baseline_bom, args.native_manifest, args.recipe_evidence)
+    for row in result["components"]:
+        if row["component"] == "homebrew:glib@" + local_review["version"]:
+            row["historical_local_patch_candidate"] = local_review
     result["evidence_sha256"] = {key: digest(getattr(args, key)) for key in (
         "baseline_bom", "candidate_bom", "audit", "notices", "staging",
-        "source_evidence", "native_manifest", "recipe_evidence", "cocoa_evidence", "upstream_evidence", "git_evidence", "inline_evidence")}
+        "source_evidence", "native_manifest", "recipe_evidence", "cocoa_evidence", "upstream_evidence", "git_evidence", "inline_evidence", "local_patch_evidence")}
     result["review_queue"] = review.make_review(result, review.project_license_files(HERE.parent))
     print("MRV_DISTRIBUTION_REVIEW_QUEUE " + json.dumps(result["review_queue"]["task_counts"], sort_keys=True))
     with args.output.open("x", encoding="utf-8") as handle:

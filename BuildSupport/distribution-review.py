@@ -84,6 +84,9 @@ def make_review(inventory, project_licenses):
                 tasks.add("review-unresolved-formula-declarations")
             if any(x["role"] == "local-tap-patch-unverified" for x in plan["review_hints"]):
                 tasks.add("resolve-unverified-local-tap-patch")
+                if component.get("historical_local_patch_candidate"):
+                    evidence["historical_local_patch_candidate"] = component["historical_local_patch_candidate"]
+                    tasks.add("review-historical-local-patch-and-bottle-provenance")
             if any(x["role"] == "recipe-source-edit-review" for x in plan["review_hints"]):
                 tasks.add("review-formula-source-edits")
             if inline:

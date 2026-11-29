@@ -84,6 +84,10 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_pruned_distribution_inventory.py'
 
+      - name: Historical local patch candidate regression tests
+        if: success() || failure()
+        run: python3 -m unittest discover -s BuildSupport -p 'test_homebrew_local_patch_evidence.py'
+
   spice-source-audit:
     runs-on: macos-15
     timeout-minutes: 35
@@ -174,6 +178,8 @@ jobs:
         run: python3 BuildSupport/homebrew-git-source-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-git-source-evidence.zip
       - name: Archive exact Homebrew inline patch evidence
         run: python3 BuildSupport/homebrew-inline-patch-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-inline-patch-evidence.zip
+      - name: Archive pinned historical GLib local patch candidate
+        run: python3 BuildSupport/homebrew-local-patch-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-local-patch-evidence.zip
       - name: Verify DMG checksum
         run: |
           cd dist
@@ -206,6 +212,7 @@ jobs:
             dist/homebrew-upstream-evidence.zip
             dist/homebrew-git-source-evidence.zip
             dist/homebrew-inline-patch-evidence.zip
+            dist/homebrew-local-patch-evidence.zip
             ${{ runner.temp }}/native-build.json
           if-no-files-found: error
           retention-days: 14
