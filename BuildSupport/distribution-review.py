@@ -22,7 +22,7 @@ def project_license_files(root):
     return found
 
 def make_review(inventory, project_licenses):
-    if (inventory["scope"] != "candidate-test-only"
+    if (inventory["scope"] not in ("candidate-test-only", "pruned-candidate-test-only")
             or inventory["release_ready"] is not False):
         raise ValueError("unexpected distribution review scope")
     for item in project_licenses:

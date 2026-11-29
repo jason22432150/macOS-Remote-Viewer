@@ -80,6 +80,10 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_package_pruned_candidate.py'
 
+      - name: Pruned distribution inventory regression tests
+        if: success() || failure()
+        run: python3 -m unittest discover -s BuildSupport -p 'test_pruned_distribution_inventory.py'
+
   spice-source-audit:
     runs-on: macos-15
     timeout-minutes: 35
@@ -301,6 +305,9 @@ jobs:
           python3 BuildSupport/gst-compressed-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-small-decode"
           python3 BuildSupport/gst-high-res-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-high-res-decode"
           python3 BuildSupport/gst-sequence-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-sequence-decode"
+      - name: Reconcile pruned mounted DMG distribution review without approval
+        run: |
+          python3 BuildSupport/pruned-distribution-inventory.py --runtime "$RUNNER_TEMP/spice-candidate-runtime" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-distribution-inventory.json"
       - name: Upload candidate runtime staging evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -309,6 +316,7 @@ jobs:
           path: |
             ${{ runner.temp }}/spice-candidate-runtime/staging-report.json
             ${{ runner.temp }}/spice-candidate-runtime/distribution-inventory.json
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-distribution-inventory.json
             ${{ runner.temp }}/spice-candidate-runtime/ffmpeg-linkage-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/no-libav-experiment/no-libav-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/compressed-decode/decode-evidence.json
