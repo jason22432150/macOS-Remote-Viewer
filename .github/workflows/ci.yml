@@ -316,6 +316,10 @@ jobs:
           python3 BuildSupport/gst-compressed-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-small-decode"
           python3 BuildSupport/gst-high-res-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-high-res-decode"
           python3 BuildSupport/gst-sequence-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-sequence-decode"
+      - name: Verify native SPICE compressed Display Channel on original and pruned DMG copies
+        timeout-minutes: 5
+        run: |
+          python3 BuildSupport/test-spice-compressed-stream.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/spice-stream"
       - name: Reconcile pruned mounted DMG distribution review without approval
         run: |
           python3 BuildSupport/pruned-distribution-inventory.py --runtime "$RUNNER_TEMP/spice-candidate-runtime" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-distribution-inventory.json"
@@ -328,6 +332,7 @@ jobs:
             ${{ runner.temp }}/spice-candidate-runtime/staging-report.json
             ${{ runner.temp }}/spice-candidate-runtime/distribution-inventory.json
             ${{ runner.temp }}/spice-candidate-runtime/pruned-distribution-inventory.json
+            ${{ runner.temp }}/spice-candidate-runtime/spice-stream/spice-stream-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/ffmpeg-linkage-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/no-libav-experiment/no-libav-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/compressed-decode/decode-evidence.json

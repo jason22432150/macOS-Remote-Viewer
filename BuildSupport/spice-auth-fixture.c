@@ -823,7 +823,8 @@ int main(int argc, char **argv) {
             framebuffer.resized_b[i] = 0x00ff00ff;
         }
     }
-    int with_display = argc >= 7 && (strcmp(argv[6], "display") == 0 || partial_updates || workspace || agent_monitor);
+    gboolean stream_idle = argc == 7 && strcmp(argv[6], "stream-idle") == 0;
+    int with_display = argc >= 7 && (strcmp(argv[6], "display") == 0 || partial_updates || workspace || agent_monitor || stream_idle);
     gboolean with_agent = agent_clipboard || agent_monitor || (argc == 7 && (strcmp(argv[6], "agent-full") == 0 || strcmp(argv[6], "agent-limited") == 0));
     agent_full = with_agent && (agent_clipboard ||
 #ifdef MRV_4K_STRESS_FIXTURE
@@ -864,7 +865,8 @@ int main(int argc, char **argv) {
         if (!rotate_source) return 1;
         puts("TICKET_EXPIRY_ARMED ttl=2");
     }
-    guint update_source = with_display ? g_timeout_add(250, update_color, NULL) : 0;
+    /* Stream-wire fixture provides a real primary, but no QXL draws. */
+    guint update_source = with_display && !stream_idle ? g_timeout_add(250, update_color, NULL) : 0;
     guint agent_source = with_agent ? g_timeout_add(50, agent_tick, NULL) : 0;
     printf("FIXTURE_QXL_BYTES %zu\n", sizeof(framebuffer));
     printf("READY\n");
