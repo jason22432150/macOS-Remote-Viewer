@@ -63,3 +63,6 @@ Candidate `distribution-inventory.json` 新增 `review_queue`，逐元件列出�
 
 
 FFmpeg 連結 CI 已確認 `libgstlibav.dylib` 為唯一直接外部 consumer。新增隔離式 no-libav 測試副本，僅移除該 plugin 與六個 FFmpeg dylib，比對 decoder factory 與啟動/TLS；不代表完整解碼功能或 GPL-free/LGPL 授權，仍保留其他元件。正式 Candidate 不變。
+
+
+新增隔離式 FFmpeg closure 裁減實驗：只在已驗證 signed graph、明確八元件 allowlist 與無保留連結的條件下移除 15 個 Mach-O（含原先七個）。候選副本非正式套件，尚未證實所有執行期動態載入、授權或散布合規；原始 Candidate 與審查清單不變。
