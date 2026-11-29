@@ -270,6 +270,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let host = window.contentView else { return [] }
                 return canvases(in: host)
             }
+            @MainActor func statusBars(in view: NSView) -> [SessionStatusBarProbeView] {
+                if let bar = view as? SessionStatusBarProbeView { return [bar] }
+                return view.subviews.flatMap { statusBars(in: $0) }
+            }
+
+            @MainActor func statusBarIsSeparated(from canvas: RemoteCanvasView, selectedID: String) -> Bool {
+                guard let host = window.contentView else { return false }
+                let bars = statusBars(in: host)
+                guard bars.count == 1, let bar = bars.first,
+                      bar.sessionID == selectedID, bar.window === window else { return false }
+                let statusRect = bar.convert(bar.bounds, to: nil)
+                let canvasRect = canvas.convert(canvas.bounds, to: nil)
+                let hostRect = host.convert(host.bounds, to: nil)
+                return statusRect.width > 0 && statusRect.height > 0 &&
+                    statusRect.minX >= hostRect.minX - 1 && statusRect.maxX <= hostRect.maxX + 1 &&
+                    statusRect.minY >= hostRect.minY - 1 && statusRect.maxY <= canvasRect.minY + 1
+            }
+
             @MainActor func reportLifetime(_ round: Int) {
                 let controllerCount = lifetime.values.reduce(0) { $0 + ($1.controller == nil ? 0 : 1) }
                 let canvasCount = lifetime.values.reduce(0) { $0 + ($1.canvas == nil ? 0 : 1) }
@@ -396,6 +414,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 ready = false
                             }
                         }
+                        if let selectedCanvas = views.first(where: { $0.controller?.sessionID == selectedID }) {
+                            ready = ready && statusBarIsSeparated(from: selectedCanvas, selectedID: selectedID)
+                        } else {
+                            ready = false
+                        }
                         ready = ready && live.allSatisfy {
                             original[$0].state == .connected &&
                             original[$0].displaySize == RemoteFrame(width: 640, height: 480)
@@ -420,6 +443,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Repeat the same real-view checks across three complete switch cycles.
                 let switchOrder = Array(repeating: [0, 1, 2, 3, 0, 2, 1, 3], count: 3).flatMap { $0 }
                 for (step, selected) in switchOrder.enumerated() {
+                    // Test the shared chrome at the minimum and wider window sizes.
+                    if step == 0 { window.setContentSize(NSSize(width: 800, height: 640)) }
+                    if step == 8 { window.setContentSize(NSSize(width: 960, height: 720)) }
                     workspaceModel.selectSession(original[selected].sessionID)
                     try await validateSelection(selected)
                     print("MRV_WORKSPACE_SWITCH_OK step=\(step) selected=\(selected) live=4")

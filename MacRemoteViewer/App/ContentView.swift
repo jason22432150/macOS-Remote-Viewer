@@ -22,8 +22,8 @@ struct ContentView: View {
         }
     }
 
-    /// 所有仍連線的 Metal 畫面都留在視窗裡，只用 zIndex 蓋住背景分頁。
-    /// 不可用 `.id`／opacity 卸載畫面：CocoaSpice 會因此卡住共用 spice thread。
+    /// 只疊放遠端畫面；工具列與狀態列在 ZStack 外，僅顯示選取的 session。
+    /// 不可用 `.id`／opacity 卸載背景 Metal 畫面：CocoaSpice 會因此卡住共用 spice thread。
     private var sessionWorkspace: some View {
         VStack(spacing: 0) {
             if model.showsTabBar {
@@ -45,6 +45,9 @@ struct ContentView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
             }
+            if let selected = model.session {
+                SessionToolbarView(controller: selected)
+            }
             ZStack {
                 ForEach(model.sessions) { session in
                     RemoteSessionView(
@@ -53,7 +56,11 @@ struct ContentView: View {
                     )
                     .zIndex(session.sessionID == model.selectedSessionID ? 1 : 0)
                     .allowsHitTesting(session.sessionID == model.selectedSessionID)
+                    .accessibilityHidden(session.sessionID != model.selectedSessionID)
                 }
+            }
+            if let selected = model.session {
+                SessionStatusBar(controller: selected)
             }
         }
     }

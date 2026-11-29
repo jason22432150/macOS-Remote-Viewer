@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct RemoteSessionView: View {
@@ -9,35 +10,23 @@ struct RemoteSessionView: View {
     private var language: AppLanguage { model.settings.language }
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            if controller.state == .connected, let instructions = mouseReleaseInstructions {
-                Label(instructions, systemImage: "keyboard")
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
+        ZStack {
+            RemoteDisplayView(
+                controller: controller,
+                router: router,
+                displaySize: controller.displaySize,
+                isActive: isActive,
+                useNativeDisplayPixels: model.settings.preferences.useNativeDisplayPixels,
+                relativeMouseRequested: controller.relativeMouseRequested,
+                sessionConnected: controller.state == .connected
+            )
+            .background(Color.black)
+            if isActive && showsOverlay {
+                overlay
             }
-            ZStack {
-                RemoteDisplayView(
-                    controller: controller,
-                    router: router,
-                    displaySize: controller.displaySize,
-                    isActive: isActive,
-                    useNativeDisplayPixels: model.settings.preferences.useNativeDisplayPixels,
-                    relativeMouseRequested: controller.relativeMouseRequested,
-                    sessionConnected: controller.state == .connected
-                )
-                    .background(Color.black)
-                if showsOverlay {
-                    overlay
-                }
-            }
-            statusBar
         }
-        .navigationTitle(controller.profile?.title ?? "SPICE")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
         .onAppear { syncMouseInput() }
         .onChange(of: model.settings.preferences) { _, _ in syncMouseInput() }
     }
@@ -59,29 +48,6 @@ struct RemoteSessionView: View {
         default:
             return true
         }
-    }
-
-    private var mouseReleaseInstructions: String? {
-        guard let profile = controller.profile else { return nil }
-        return L10n.mouseReleaseInstructions(profile.releaseCursor, fullscreen: profile.toggleFullscreen,
-                                             language: language)
-    }
-
-    private var toolbar: some View {
-        HStack {
-            Button(L10n.string(.close, language: language)) { model.closeSession(controller.sessionID) }
-            Spacer()
-            Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
-                .disabled(controller.state != .connected)
-            Button(L10n.string(controller.relativeMouseRequested ? .relativeMouseOff : .relativeMouseOn, language: language)) {
-                controller.setRelativeMouseMode(!controller.relativeMouseRequested)
-            }
-            .disabled(controller.state != .connected)
-            .help([L10n.string(.relativeMouseHelp, language: language), mouseReleaseInstructions]
-                .compactMap { $0 }.joined(separator: "\n"))
-            Button(L10n.string(.fullscreen, language: language)) { NSApp.keyWindow?.toggleFullScreen(nil) }
-        }
-        .padding(8)
     }
 
     private var overlay: some View {
@@ -125,9 +91,94 @@ struct RemoteSessionView: View {
         }
     }
 
-    private var statusBar: some View {
+}
+
+/// The selected session owns the only toolbar, outside the stacked canvases.
+struct SessionToolbarView: View {
+    @Environment(AppModel.self) private var model
+    var controller: SessionController
+    private var language: AppLanguage { model.settings.language }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            if controller.state == .connected, let instructions = mouseReleaseInstructions {
+                Label(instructions, systemImage: "keyboard")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            }
+        }
+        .navigationTitle(controller.profile?.title ?? "SPICE")
+        .background(.bar)
+    }
+
+    private var mouseReleaseInstructions: String? {
+        guard let profile = controller.profile else { return nil }
+        return L10n.mouseReleaseInstructions(profile.releaseCursor, fullscreen: profile.toggleFullscreen,
+                                             language: language)
+    }
+
+    private var toolbar: some View {
         HStack {
+            Button(L10n.string(.close, language: language)) { model.closeSession(controller.sessionID) }
+            Spacer()
+            Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
+                .disabled(controller.state != .connected)
+            Button(L10n.string(controller.relativeMouseRequested ? .relativeMouseOff : .relativeMouseOn, language: language)) {
+                controller.setRelativeMouseMode(!controller.relativeMouseRequested)
+            }
+            .disabled(controller.state != .connected)
+            .help([L10n.string(.relativeMouseHelp, language: language), mouseReleaseInstructions]
+                .compactMap { $0 }.joined(separator: "\n"))
+            Button(L10n.string(.fullscreen, language: language)) { NSApp.keyWindow?.toggleFullScreen(nil) }
+        }
+        .padding(8)
+    }
+
+}
+
+/// A single status bar outside the ZStack. On narrow widths the natural
+/// single-line layout gives way to separate rows rather than overlapping text.
+struct SessionStatusBar: View {
+    @Environment(AppModel.self) private var model
+    var controller: SessionController
+    private var language: AppLanguage { model.settings.language }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                identity
+                metrics
+                warning
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 3) {
+                identity
+                metrics
+                warning
+            }
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.bar)
+        .background {
+            // Only synthetic integration probes install this noninteractive marker.
+            if ProcessInfo.processInfo.environment["MRV_ENABLE_INTEGRATION_PROBES"] == "1" {
+                SessionStatusBarProbe(sessionID: controller.sessionID)
+            }
+        }
+    }
+
+    private var identity: some View {
+        HStack(spacing: 6) {
             Text(statusText)
+                .fixedSize(horizontal: true, vertical: false)
             if let remoteIP = SessionStatusText.remoteIP(fromPresentation: controller.profile, language: language) {
                 Text("·")
                     .foregroundStyle(.secondary)
@@ -135,9 +186,14 @@ struct RemoteSessionView: View {
                     .monospaced()
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(remoteIP)
                     .textSelection(.enabled)
             }
-            Spacer()
+        }
+    }
+
+    private var metrics: some View {
+        HStack(spacing: 8) {
             if let names = controller.profile?.unknownFieldNames, !names.isEmpty {
                 Text(L10n.string(.ignoredFieldCount, language: language, String(names.count)))
                     .foregroundStyle(.secondary)
@@ -154,20 +210,22 @@ struct RemoteSessionView: View {
             if let frame = controller.displaySize {
                 Text("\(frame.width)×\(frame.height)")
                     .monospacedDigit()
-            }
-            if !controller.agent.isConnected {
-                Text(L10n.string(.noGuestAgent, language: language)).foregroundStyle(.orange)
-            } else if !controller.agent.supportsMonitorsConfig {
-                Text(L10n.string(.cannotAdjustResolution, language: language)).foregroundStyle(.orange)
-            } else if controller.guestDidNotApplyResolution {
-                Text(L10n.string(.guestDidNotApplyResolution, language: language)).foregroundStyle(.orange)
-            } else if !controller.agent.supportsClipboard {
-                Text(L10n.string(.clipboardUnavailable, language: language)).foregroundStyle(.orange)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .font(.caption)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var warning: some View {
+        if !controller.agent.isConnected {
+            Text(L10n.string(.noGuestAgent, language: language)).foregroundStyle(.orange)
+        } else if !controller.agent.supportsMonitorsConfig {
+            Text(L10n.string(.cannotAdjustResolution, language: language)).foregroundStyle(.orange)
+        } else if controller.guestDidNotApplyResolution {
+            Text(L10n.string(.guestDidNotApplyResolution, language: language)).foregroundStyle(.orange)
+        } else if !controller.agent.supportsClipboard {
+            Text(L10n.string(.clipboardUnavailable, language: language)).foregroundStyle(.orange)
+        }
     }
 
     private var statusText: String {
@@ -181,4 +239,24 @@ struct RemoteSessionView: View {
         case .failed: return L10n.string(.statusFailed, language: language)
         }
     }
+}
+
+/// Noninteractive layout evidence in the existing opt-in workspace probe.
+struct SessionStatusBarProbe: NSViewRepresentable {
+    let sessionID: String
+
+    func makeNSView(context: Context) -> SessionStatusBarProbeView {
+        let view = SessionStatusBarProbeView()
+        view.sessionID = sessionID
+        return view
+    }
+
+    func updateNSView(_ nsView: SessionStatusBarProbeView, context: Context) {
+        nsView.sessionID = sessionID
+    }
+}
+
+final class SessionStatusBarProbeView: NSView {
+    var sessionID = ""
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
