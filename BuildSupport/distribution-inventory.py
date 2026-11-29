@@ -214,7 +214,8 @@ def main():
         if row["component"] == "cocoaspice:" + revision:
             row.update(corresponding_source_status="overlay-source-evidence-collected-review-required",
                        source_evidence_sha256=digest(args.cocoa_evidence),
-                       overlay_changes={key: sorted(value) for key, value in cocoa_review["changes"].items()})
+                       overlay_changes={key: sorted(value) for key, value in cocoa_review["changes"].items()},
+                       git_proof=cocoa_review["git_proof"])
     upstream_review = upstream.verify(args.upstream_evidence, args.baseline_bom, args.native_manifest, args.recipe_evidence)
     upstream_rows = {"homebrew:" + row["formula"] + "@" + row["version"]: row
                      for row in upstream_review["packages"]}

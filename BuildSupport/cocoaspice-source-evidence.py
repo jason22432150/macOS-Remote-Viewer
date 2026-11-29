@@ -18,13 +18,16 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("build_spice", HERE / "build-spice-candidate.py")
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+git_spec = importlib.util.spec_from_file_location("git_source", HERE / "homebrew-git-source-evidence.py")
+git_source = importlib.util.module_from_spec(git_spec)
+git_spec.loader.exec_module(git_source)
 ARCHIVE = "cocoaspice-source-evidence.zip"
 # Both are tracked upstream links. Their exact target bytes must be preserved.
 LINKS = {"Sources/CocoaSpiceNoUsb", "Sources/CocoaSpiceRenderer/CSRenderer.h"}
 LIMIT = 64 * 1024 * 1024
 COUNT = 10000
 RECIPES = ("lockfile.toml", "bootstrap-cocoaspice.sh", "cocoaspice/overlay.py",
-           "cocoaspice-source-evidence.py", "generate-xcconfig.sh")
+           "cocoaspice-source-evidence.py", "generate-xcconfig.sh", "homebrew-git-source-evidence.py")
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -155,18 +158,92 @@ def binding(bom, native):
     return {"cocoaspice_revision": revision(), "baseline_sbom_sha256": file_digest(bom),
             "native_manifest_sha256": file_digest(native)}
 
+def verify_overlay_replay(data, commit, rev, delta, archive, after):
+    """Authenticate the locked tree and replay only into an isolated Git index.
+
+    No tar extraction, checkout, hooks, source filters or source execution.
+    Git object identity is SHA-1 by the upstream lock; the enclosing bundle
+    additionally binds each member with SHA-256.
+    """
+    if not delta or len(delta) > LIMIT or not delta.strip():
+        raise ValueError("empty or oversized overlay diff")
+    tree = git_source.verify_git(data, commit, rev)
+    upstream, blobs = parse_upstream(data)
+    expected = {}
+    for name, entry in after["files"].items():
+        safe_name(name)
+        raw = archive.read("modified/" + name)
+        if record(raw, entry["mode"]) != entry or entry["mode"] not in (0o644, 0o755):
+            raise ValueError("invalid modified overlay file")
+        mode = "100755" if entry["mode"] == 0o755 else "100644"
+        expected[name] = (mode, git_source.git_hash("blob", raw).hex())
+    for name, entry in after["links"].items():
+        if link_record(name, entry["target"]) != entry:
+            raise ValueError("invalid overlay symlink")
+        expected[name] = ("120000", git_source.git_hash("blob", entry["target"].encode()).hex())
+    if upstream["links"] != after["links"]:
+        raise ValueError("overlay symlink mismatch")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="")
+    with tempfile.TemporaryDirectory(prefix="mrv-cocoa-index-replay-") as directory:
+        repo = Path(directory) / "repo"
+        def run(*args, raw=None):
+            return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null",
+                "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+                "-c", "core.filemode=true", *args], cwd=repo if repo.exists() else directory,
+                env=env, input=raw, timeout=60)
+        run("init", "--object-format=sha1", "--template=", str(repo))
+        # Hash bytes directly into the private object database. A cached apply
+        # cannot touch a source worktree, including any archived symlink.
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            for entry in tar:
+                if entry.isdir():
+                    continue
+                name = entry.name
+                raw = entry.linkname.encode() if entry.issym() else tar.extractfile(entry).read()
+                oid = run("hash-object", "-w", "--stdin", raw=raw).decode().strip()
+                if oid != blobs[name][1]:
+                    raise ValueError("upstream replay blob mismatch")
+        index_input = b"".join(mode.encode() + b" " + oid.encode() + b"\t" + name.encode() + b"\0"
+                               for name, (mode, oid) in sorted(blobs.items()))
+        run("update-index", "-z", "--index-info", raw=index_input)
+        if run("write-tree").decode().strip() != tree:
+            raise ValueError("upstream replay tree mismatch")
+        try:
+            run("apply", "--cached", "--binary", "--whitespace=nowarn", "-", raw=delta)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("overlay diff cannot reconstruct modified index") from exc
+        actual = {}
+        for row in run("ls-files", "--stage", "-z").split(b"\0"):
+            if not row:
+                continue
+            meta, raw_name = row.split(b"\t", 1)
+            mode, oid, stage = meta.decode("ascii").split()
+            name = raw_name.decode("utf-8")
+            safe_name(name)
+            if stage != "0" or name in actual:
+                raise ValueError("invalid replay index stage")
+            actual[name] = (mode, oid)
+        if actual != expected:
+            raise ValueError("replayed overlay differs from archived modified tree")
+        return {"upstream_tree": tree, "modified_tree": run("write-tree").decode().strip(),
+                "locked_commit_verified": True, "overlay_replay_verified": True}
+
+
 def verify(path, bom, native):
     manifest = build.verify_source_bundle(path, binding(bom, native))
     members = manifest["members"]
-    fixed = {"upstream.tar", "overlay.diff", "review.json", "source-before.json",
+    fixed = {"upstream.tar", "upstream-commit.raw", "overlay.diff", "review.json", "source-before.json",
              *("recipe/" + n for n in RECIPES)}
     with zipfile.ZipFile(path) as archive:
-        upstream, _ = parse_upstream(archive.read("upstream.tar"))
+        data = archive.read("upstream.tar")
+        upstream, _ = parse_upstream(data)
         review = json.loads(archive.read("review.json"))
         before = json.loads(archive.read("source-before.json"))
         after = {"files": {k[len("modified/"):]: v for k, v in members.items()
                            if k.startswith("modified/")}, "links": review["links"]}
-        if (review["schema"] != 1 or review["release_ready"] is not False
+        if (review["schema"] != 2 or review["release_ready"] is not False
                 or review["revision"] != revision() or before != after
                 or upstream["links"] != after["links"]
                 or review["changes"] != changes(upstream, after)
@@ -177,8 +254,12 @@ def verify(path, bom, native):
         for name in RECIPES:
             if members["recipe/" + name]["sha256"] != file_digest(HERE / name):
                 raise ValueError("CocoaSpice recipe digest mismatch")
-        if not archive.read("overlay.diff").strip():
-            raise ValueError("empty overlay diff")
+        if members["upstream-commit.raw"]["size"] > git_source.MAX_COMMIT or members["overlay.diff"]["size"] > LIMIT:
+            raise ValueError("oversized replay input")
+        proof = verify_overlay_replay(data, archive.read("upstream-commit.raw"), revision(),
+                                      archive.read("overlay.diff"), archive, after)
+        if review.get("git_proof") != proof:
+            raise ValueError("CocoaSpice replay proof mismatch")
     if json.loads(native.read_text())["cocoaspice_revision"] != revision():
         raise ValueError("native CocoaSpice revision mismatch")
     return review
@@ -191,7 +272,11 @@ def collect(root, before_path, bom, native, output):
     after = snapshot(root)
     if before != after:
         raise ValueError("CocoaSpice source changed during app build")
+    if int(git(root, "cat-file", "-s", rev)) > git_source.MAX_COMMIT:
+        raise ValueError("CocoaSpice commit object exceeds limit")
+    commit = git(root, "cat-file", "commit", rev)
     data = git(root, "archive", "--format=tar", rev)
+    locked_tree = git_source.verify_git(data, commit, rev)
     upstream, blobs = parse_upstream(data)
     if blobs != tracked(root, rev):
         raise ValueError("upstream archive does not match locked git tree")
@@ -201,6 +286,8 @@ def collect(root, before_path, bom, native, output):
         temp = Path(raw)
         tar = temp / "upstream.tar"
         tar.write_bytes(data)
+        commit_path = temp / "upstream-commit.raw"
+        commit_path.write_bytes(commit)
         # Include newly generated overlay files in the diff, without changing the real index.
         index = temp / "index"
         env = dict(os.environ, GIT_INDEX_FILE=str(index))
@@ -214,11 +301,14 @@ def collect(root, before_path, bom, native, output):
         delta = temp / "overlay.diff"
         delta.write_bytes(diff)
         review = temp / "review.json"
-        review.write_text(json.dumps({"schema": 1, "revision": rev, "release_ready": False,
+        modified_tree = indexed("write-tree").decode().strip()
+        review.write_text(json.dumps({"schema": 2, "revision": rev, "release_ready": False,
+            "git_proof": {"upstream_tree": locked_tree, "modified_tree": modified_tree,
+                          "locked_commit_verified": True, "overlay_replay_verified": True},
             "links": after["links"], "changes": changes(upstream, after),
             "limitations": "Source evidence only; static linkage and Apache modification/notice obligations still require review."},
             sort_keys=True, indent=2) + "\n")
-        entries = {"upstream.tar": tar, "overlay.diff": delta, "review.json": review,
+        entries = {"upstream.tar": tar, "upstream-commit.raw": commit_path, "overlay.diff": delta, "review.json": review,
                    "source-before.json": before_path}
         entries.update({"modified/" + n: root / n for n in after["files"]})
         entries.update({"recipe/" + n: HERE / n for n in RECIPES})
@@ -227,6 +317,7 @@ def collect(root, before_path, bom, native, output):
     print("MRV_COCOASPICE_SOURCE_EVIDENCE_OK " + json.dumps({
         "files": len(after["files"]), "links": len(after["links"]),
         "changed": {k: len(v) for k, v in report["changes"].items()},
+        "git_proof": report["git_proof"],
         "release_ready": False}, sort_keys=True))
 
 def main():

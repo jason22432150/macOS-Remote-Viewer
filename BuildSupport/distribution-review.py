@@ -97,6 +97,7 @@ def make_review(inventory, project_licenses):
         elif ref.startswith("cocoaspice:"):
             evidence = {"source_evidence_sha256": component["source_evidence_sha256"],
                         "overlay_changes": component["overlay_changes"],
+                        "git_proof": component.get("git_proof"),
                         "upstream_license_candidate": "Apache-2.0"}
             tasks.update(("review-modified-file-notices-and-upstream-notice",
                           "review-static-linkage"))

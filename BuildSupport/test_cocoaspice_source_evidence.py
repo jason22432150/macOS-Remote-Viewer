@@ -3,6 +3,8 @@ import importlib.util
 import io
 import tarfile
 import tempfile
+import subprocess
+import os
 import unittest
 from pathlib import Path
 
@@ -34,6 +36,47 @@ class SourceEvidenceTests(unittest.TestCase):
             (root / "escape").symlink_to("/tmp")
             with self.assertRaises(ValueError):
                 cs.snapshot(root)
+
+    def test_replay_authenticates_commit_and_exact_modified_tree(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            env = {k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            def git(*args):
+                return subprocess.check_output(["git","-C",str(root),"-c","core.hooksPath=/dev/null",
+                    "-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+                    "-c","commit.gpgsign=false",*args],env=env,timeout=30)
+            git("init","--object-format=sha1","--template=")
+            (root/"Sources/CocoaSpice/include").mkdir(parents=True)
+            (root/"Sources/CocoaSpiceRenderer").mkdir()
+            (root/"Sources/CocoaSpice/include/CSRenderer.h").write_text("header\n")
+            (root/"Sources/CocoaSpiceNoUsb").symlink_to("CocoaSpice")
+            (root/"Sources/CocoaSpiceRenderer/CSRenderer.h").symlink_to("../CocoaSpice/include/CSRenderer.h")
+            (root/"LICENSE").write_text("license\n")
+            git("add","--all")
+            git("commit","-m","fixture")
+            rev=git("rev-parse","HEAD").decode().strip()
+            commit=git("cat-file","commit",rev)
+            data=git("archive","--format=tar",rev)
+            (root/"Sources/CocoaSpice/include/CSRenderer.h").write_text("changed\n")
+            (root/"added.bin").write_bytes(b"\0\xff\x10")
+            (root/"added.bin").chmod(0o755)
+            git("add","--all")
+            delta=git("diff","--cached","--binary","--no-ext-diff",rev,"--")
+            after=cs.snapshot(root)
+            class Archive:
+                def read(self,name):
+                    return (root/name.removeprefix("modified/")).read_bytes()
+            proof=cs.verify_overlay_replay(data,commit,rev,delta,Archive(),after)
+            self.assertEqual(proof["modified_tree"],git("write-tree").decode().strip())
+            self.assertTrue(proof["overlay_replay_verified"])
+            with self.assertRaisesRegex(ValueError,"commit hash"):
+                cs.verify_overlay_replay(data,commit+b"x",rev,delta,Archive(),after)
+            with self.assertRaises(ValueError):
+                cs.verify_overlay_replay(data,commit,rev,b"not a patch\n",Archive(),after)
+            (root/"added.bin").write_bytes(b"\0\xff\x11")
+            with self.assertRaisesRegex(ValueError,"differs from archived"):
+                cs.verify_overlay_replay(data,commit,rev,delta,Archive(),cs.snapshot(root))
 
     def test_link_traversal_and_tar_rejection(self):
         with self.assertRaises(ValueError):
