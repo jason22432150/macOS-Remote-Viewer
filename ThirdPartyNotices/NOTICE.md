@@ -66,3 +66,6 @@ FFmpeg 連結 CI 已確認 `libgstlibav.dylib` 為唯一直接外部 consumer。
 
 
 新增隔離式 FFmpeg closure 裁減實驗：只在已驗證 signed graph、明確八元件 allowlist 與無保留連結的條件下移除 15 個 Mach-O（含原先七個）。候選副本非正式套件，尚未證實所有執行期動態載入、授權或散布合規；原始 Candidate 與審查清單不變。
+
+
+精簡測試 DMG 使用獨立 CycloneDX SBOM，僅移除實際已裁減的檔案與空元件群組，保留修改版 spice-gtk 及其餘元件來源資訊。NOTICE 仍保守保留原始資訊，不代表剩餘元件已完成授權審查；僅 CI 驗證，禁止正式散布。

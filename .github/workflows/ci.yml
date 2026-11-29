@@ -76,6 +76,10 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_ffmpeg_closure_experiment.py'
 
+      - name: Pruned candidate SBOM regression tests
+        if: success() || failure()
+        run: python3 -m unittest discover -s BuildSupport -p 'test_package_pruned_candidate.py'
+
   spice-source-audit:
     runs-on: macos-15
     timeout-minutes: 35
@@ -283,16 +287,20 @@ jobs:
       - name: Verify isolated FFmpeg dependency closure pruning
         run: |
           python3 BuildSupport/ffmpeg-closure-experiment.py --app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --bom "$RUNNER_TEMP/spice-candidate-runtime"/candidate-package/*.bom.json --linkage "$RUNNER_TEMP/spice-candidate-runtime/ffmpeg-linkage-evidence.json" --original-report "$RUNNER_TEMP/spice-candidate-runtime/no-libav-experiment/no-libav-evidence.json" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment"
+      - name: Build and mount isolated pruned test-only DMG with exact SBOM
+        run: |
+          python3 BuildSupport/package-pruned-candidate.py --original-app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --pruned-app "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/Mac Remote Viewer.app" --original-bom "$RUNNER_TEMP/spice-candidate-runtime"/candidate-package/*.bom.json --original-dmg "$RUNNER_TEMP/spice-candidate-runtime"/candidate-package/*.dmg --linkage "$RUNNER_TEMP/spice-candidate-runtime/ffmpeg-linkage-evidence.json" --closure-report "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/closure-evidence.json" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg"
+          "$RUNNER_TEMP/candidate-sbom-venv/bin/python" BuildSupport/validate-sbom.py "$RUNNER_TEMP/spice-candidate-runtime"/pruned-dmg/package/*.bom.json --app "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app"
       - name: Exercise pruned candidate real TLS and SPICE runtime
         run: |
-          python3 BuildSupport/test-loopback-tls.py --app "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/Mac Remote Viewer.app"
-          python3 BuildSupport/test-spice-auth.py --require-credential-wipe --app "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/Mac Remote Viewer.app"
+          python3 BuildSupport/test-loopback-tls.py --app "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app"
+          python3 BuildSupport/test-spice-auth.py --require-credential-wipe --app "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app"
       - name: Recheck pruned candidate compressed decode and dynamic sequence
         timeout-minutes: 12
         run: |
-          python3 BuildSupport/gst-compressed-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-small-decode"
-          python3 BuildSupport/gst-high-res-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-high-res-decode"
-          python3 BuildSupport/gst-sequence-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/closure-experiment/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-sequence-decode"
+          python3 BuildSupport/gst-compressed-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-small-decode"
+          python3 BuildSupport/gst-high-res-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-high-res-decode"
+          python3 BuildSupport/gst-sequence-decode-evidence.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/closure-sequence-decode"
       - name: Upload candidate runtime staging evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -307,6 +315,10 @@ jobs:
             ${{ runner.temp }}/spice-candidate-runtime/high-res-decode/high-res-decode-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/sequence-decode/sequence-decode-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/closure-experiment/closure-evidence.json
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/pruned-package-evidence.json
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.bom.json
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.bom.json.sha256
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.dmg.sha256
             ${{ runner.temp }}/spice-candidate-runtime/closure-small-decode/decode-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/closure-high-res-decode/high-res-decode-evidence.json
             ${{ runner.temp }}/spice-candidate-runtime/closure-sequence-decode/sequence-decode-evidence.json
