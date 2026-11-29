@@ -112,6 +112,10 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_ffmpeg_closure_experiment.py'
 
+      - name: Native compressed stream relay teardown regression tests
+        if: success() || failure()
+        run: python3 -m unittest discover -s BuildSupport -p 'test_spice_compressed_stream.py'
+
       - name: Pruned candidate SBOM regression tests
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_package_pruned_candidate.py'

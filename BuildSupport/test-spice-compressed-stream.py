@@ -79,7 +79,19 @@ class Clock:
 def ready(sock):
     return bool(sock.pending() or select.select([sock],[],[],0)[0])
 
-def channel(raw, backend_port, context, upstream, layout, codec, frames, clock, stop):
+def read_mini_header(peer, size, stream_finished):
+    """Only a frame-boundary EOF after STREAM_DESTROY is normal teardown."""
+    header=bytearray()
+    while len(header)<size:
+        chunk=peer.recv(size-len(header))
+        if not chunk:
+            if not header and stream_finished.is_set():
+                return None
+            raise ValueError("backend EOF before stream completion or inside mini-header")
+        header.extend(chunk)
+    return bytes(header)
+
+def channel(raw, backend_port, context, upstream, layout, codec, frames, clock, stop, stream_finished):
     (link_size,type_off,cc,co,sc,so,mini_size,size_off,mini_bit,main_type,display_type,
      init_type,time_type,surface_type,create_type,data_type,destroy_type,flags,mjpeg,h264)=layout
     with raw:
@@ -116,11 +128,11 @@ def channel(raw, backend_port, context, upstream, layout, codec, frames, clock, 
                             elif not destroyed:
                                 client.sendall(mini(destroy_type,struct.pack("<I",0)))
                                 destroyed=True
+                                stream_finished.set()
                                 next_send=None
                         if ready(server):
-                            try:
-                                header=wire.link.read_exact(server,mini_size)
-                            except (EOFError,ConnectionError):
+                            header=read_mini_header(server,mini_size,stream_finished)
+                            if header is None:
                                 break
                             kind,size=struct.unpack("<HI",header)
                             if size>MAX_FRAME:
@@ -169,6 +181,7 @@ def run_case(app, root, fixture, exe, layout, codec, frames, reduced):
                                  str(cert/"server.pem"),str(cert/"server.key"),auth.tls.TICKET,
                                  "stream-idle"],stdout=out,stderr=subprocess.STDOUT)
         stop=threading.Event()
+        stream_finished=threading.Event()
         try:
             deadline=time.monotonic()+10
             while "READY" not in log.read_text(errors="replace").splitlines():
@@ -197,7 +210,7 @@ def run_case(app, root, fixture, exe, layout, codec, frames, reduced):
                         if addr[0]!="127.0.0.1":
                             raw.close()
                             raise ValueError("nonloopback connection")
-                        tasks.append(workers.submit(channel,raw,backend_port,context,upstream,layout,codec,frames,clock,stop))
+                        tasks.append(workers.submit(channel,raw,backend_port,context,upstream,layout,codec,frames,clock,stop,stream_finished))
                     return [task.result(timeout=27) for task in tasks]
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 future=pool.submit(relay)
