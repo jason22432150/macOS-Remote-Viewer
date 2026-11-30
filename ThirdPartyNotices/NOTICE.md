@@ -72,3 +72,6 @@ FFmpeg 連結 CI 已確認 `libgstlibav.dylib` 為唯一直接外部 consumer。
 
 
 維護者已選擇原創程式碼 GPL-3.0-only，完整條款見根目錄 LICENSE。第三方元件原授權不變；不得將 Apache/LGPL 等第三方程式碼的既有著作權及授權聲明移除。精簡版 2394eb1 的實際 SBOM 已確認移除 FFmpeg、LAME 等九個 signed-file 群組，仍需逐一審查保留元件及靜態相依，不能以原創程式碼的 GPL 決策代替散布審查。
+
+
+最新 GPL-3.0 版精簡包 CI #46459438679 通過。實際保留 24 個 Homebrew 元件皆有來源及 notice 候選；六個複合 Formula 宣告已逐項核對，見 docs/alpha-third-party-review.md。gettext libintl 的 LGPL 文字、GStreamer 保留子專案及靜態相依、SQLite amalgamation 聲明、GLib prefix 替換仍待補齊。所有結論維持待審。

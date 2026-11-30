@@ -53,3 +53,8 @@ Commit `2394eb1484e0e08fc0ed5c811e80a81962428524`；CI #46446468145；pruned run
 - Apache-2.0 / GPLv3 相容性：https://apache.org/licenses/GPL-compatibility.html
 
 CI 中 `[distribution-review]` 提交標記僅觸發額外來源證據和審查清單，不解除發布閘門，也不公開上傳精簡版 DMG。此清單不是法律批准。
+
+
+## 最新審查結果
+
+CI #46459438679 全四項工作通過，GPL LICENSE 已包含在掛載驗證中。新精簡 DMG 16,028,459 bytes、59 個 signed Mach-O、27 個待審群組；24 個保留 Homebrew 元件均取得來源及 notice 候選，LAME 缺漏不在精簡清單內。已完成第一輪 Formula 授權宣告人工比對（含六個複合宣告）與來源/notice 缺漏識別，詳見 [第一輪第三方審查](alpha-third-party-review.md)。不等同完整對應來源或散布批准。
