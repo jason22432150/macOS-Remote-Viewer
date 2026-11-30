@@ -1,0 +1,35 @@
+name: Publish source-only Alpha
+on:
+  push:
+    branches: ['release/source-alpha.1']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.ref == 'refs/heads/release/source-alpha.1' && github.event.head_commit.message == 'release: publish source-only v0.1.0-alpha.1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.1.0-alpha.1
+      SOURCE_SHA: 7ad73baff153baf52376393f11c7b29cf6361245
+    steps:
+      - name: Publish source archive only
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/46459438679" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success" and .path == ".github/workflows/ci.yml"' >/dev/null
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          首個 Alpha 預發布版（僅原始碼）。
+          
+          - 專案原創程式碼 GPL-3.0-only。
+          - 修正滑鼠釋放說明、狀態列重疊、雙擊 .vv 前景切換及 Command 組合鍵卡鍵。
+          - Apple Silicon ARM64 為目前測試目標；CI 已通過，真實 PVE／Debian 驗收尚未完成。
+          - 本 Release 僅提供 GitHub 自動生成的原始碼封存，不包含 DMG。第三方二進位散布審查未完成，亦未經 Apple 公證。
+          - 本機自用建置方式見此版本 README；第三方元件仍依各自授權。
+          NOTES
+          gh release create "$TAG" --target "$SOURCE_SHA" --prerelease --latest=false --title "Mac Remote Viewer v0.1.0-alpha.1 (Source only)" --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url
