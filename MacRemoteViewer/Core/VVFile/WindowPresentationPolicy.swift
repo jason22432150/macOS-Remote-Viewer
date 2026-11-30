@@ -24,11 +24,19 @@ public enum WindowPresentationAction: Equatable, Sendable {
 
 /// 從現有視窗選出應叫到前景的主視窗，避開 Settings／panel。
 public enum WindowPresentationPolicy {
-    public static func action(for windows: [WindowPresentationCandidate]) -> WindowPresentationAction {
+    public static func action(for windows: [WindowPresentationCandidate],
+                              rememberedIndex: Int? = nil) -> WindowPresentationAction {
         let candidates = windows.enumerated().filter { _, window in
             window.canBecomeMain && !window.isPanel
         }
         guard !candidates.isEmpty else { return .none }
+        // Prefer the actual existing workspace, even when a newer window is
+        // frontmost or the existing one is minimized.
+        if let rememberedIndex, let remembered = candidates.first(where: { $0.offset == rememberedIndex }) {
+            return remembered.element.isMiniaturized
+                ? .deminiaturizeAndOrderFront(index: rememberedIndex)
+                : .orderFront(index: rememberedIndex)
+        }
 
         if let visible = candidates.first(where: { _, window in
             window.isVisible && !window.isMiniaturized
@@ -41,6 +49,20 @@ public enum WindowPresentationPolicy {
             return .deminiaturizeAndOrderFront(index: miniaturized.offset)
         }
         return .orderFront(index: candidates[0].offset)
+    }
+
+    /// A successful order-front call is not proof of actual activation.
+    public static func isPresented(appIsActive: Bool, windowIsKey: Bool,
+                                   windowIsVisible: Bool, windowIsMiniaturized: Bool) -> Bool {
+        appIsActive && windowIsKey && windowIsVisible && !windowIsMiniaturized
+    }
+
+    /// At most 2 seconds of retries after one explicit open/reopen action.
+    public static let presentationRetryDelays = [50, 100, 250, 500, 1000]
+
+    public static func retryDelay(afterAttempt attempt: Int, isPresented: Bool) -> Int? {
+        guard !isPresented, presentationRetryDelays.indices.contains(attempt) else { return nil }
+        return presentationRetryDelays[attempt]
     }
 
     /// 開檔事件可能早於 SwiftUI 建立主視窗，此時下一輪 run loop 再試一次。

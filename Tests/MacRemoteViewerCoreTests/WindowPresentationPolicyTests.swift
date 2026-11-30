@@ -2,6 +2,44 @@ import XCTest
 @testable import MacRemoteViewerCore
 
 final class WindowPresentationPolicyTests: XCTestCase {
+    func testRememberedWorkspaceWinsOverVisibleDuplicate() {
+        let windows = [
+            WindowPresentationCandidate(canBecomeMain: true, isVisible: true, isMiniaturized: false, isPanel: false),
+            WindowPresentationCandidate(canBecomeMain: true, isVisible: false, isMiniaturized: true, isPanel: false),
+            WindowPresentationCandidate.unpresentable
+        ]
+        XCTAssertEqual(WindowPresentationPolicy.action(for: windows, rememberedIndex: 1),
+                       .deminiaturizeAndOrderFront(index: 1))
+        XCTAssertEqual(WindowPresentationPolicy.action(for: windows, rememberedIndex: 2),
+                       .orderFront(index: 0))
+        XCTAssertEqual(WindowPresentationPolicy.action(for: windows, rememberedIndex: 99),
+                       .orderFront(index: 0))
+    }
+
+    func testActivationRequiresVisibleKeyWindowAndActiveApplication() {
+        XCTAssertTrue(WindowPresentationPolicy.isPresented(appIsActive: true, windowIsKey: true,
+                                                            windowIsVisible: true, windowIsMiniaturized: false))
+        XCTAssertFalse(WindowPresentationPolicy.isPresented(appIsActive: false, windowIsKey: true,
+                                                             windowIsVisible: true, windowIsMiniaturized: false))
+        XCTAssertFalse(WindowPresentationPolicy.isPresented(appIsActive: true, windowIsKey: false,
+                                                             windowIsVisible: true, windowIsMiniaturized: false))
+        XCTAssertFalse(WindowPresentationPolicy.isPresented(appIsActive: true, windowIsKey: true,
+                                                             windowIsVisible: false, windowIsMiniaturized: false))
+        XCTAssertFalse(WindowPresentationPolicy.isPresented(appIsActive: true, windowIsKey: true,
+                                                             windowIsVisible: true, windowIsMiniaturized: true))
+    }
+
+    func testActivationRetryIsBoundedAndStopsOnSuccess() {
+        let delays = (0..<5).compactMap {
+            WindowPresentationPolicy.retryDelay(afterAttempt: $0, isPresented: false)
+        }
+        XCTAssertEqual(delays, [50, 100, 250, 500, 1000])
+        XCTAssertLessThanOrEqual(delays.reduce(0, +), 2000)
+        XCTAssertNil(WindowPresentationPolicy.retryDelay(afterAttempt: 5, isPresented: false))
+        XCTAssertNil(WindowPresentationPolicy.retryDelay(afterAttempt: -1, isPresented: false))
+        XCTAssertNil(WindowPresentationPolicy.retryDelay(afterAttempt: 0, isPresented: true))
+    }
+
     func testReturnsNoneWhenThereAreNoPresentableWindows() {
         XCTAssertEqual(WindowPresentationPolicy.action(for: []), .none)
         XCTAssertEqual(

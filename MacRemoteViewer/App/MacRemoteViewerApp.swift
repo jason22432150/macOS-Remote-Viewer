@@ -14,6 +14,7 @@ struct MacRemoteViewerApp: App {
         // 第二扇主窗會對同一 SPICE session 再掛 Metal renderer，畫面會黑掉或卡住。
         Window("Mac Remote Viewer", id: "main") {
             ContentView()
+                .background(MainWorkspaceWindowMarker())
                 .environment(appDelegate.model)
                 .environment(appDelegate.model.settings)
                 .environment(\.locale, appDelegate.model.settings.language.locale)
@@ -54,6 +55,19 @@ struct MacRemoteViewerApp: App {
     }
 }
 
+/// Only the actual SwiftUI main scene carries this marker. Settings and
+/// synthetic workspace windows must never become the file-open target.
+private struct MainWorkspaceWindowMarker: NSViewRepresentable {
+    func makeNSView(context: Context) -> MainWorkspaceWindowMarkerView {
+        MainWorkspaceWindowMarkerView(frame: .zero)
+    }
+    func updateNSView(_ nsView: MainWorkspaceWindowMarkerView, context: Context) {}
+}
+
+private final class MainWorkspaceWindowMarkerView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// Probe-only weak slots avoid retaining a snapshot array of live objects.
 @MainActor
 private final class WorkspaceLifetimeReference {
@@ -80,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private var isIntegrationProbe: Bool { probeLaunch == .allowed }
     private var portableRegistryDirectory: URL?
-    private var isWaitingToPresentMainWindow = false
+    private var windowPresentationTask: Task<Void, Never>?
     /// 已在畫面上、帶 Metal 的那扇主窗。關多餘窗時必須對這個物件，不可改選最前面那扇。
     private weak var keptMainWindow: NSWindow?
 
@@ -118,8 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("MRV_PROBE_IGNORED_OPEN_URLS count=\(urls.count)")
             return
         }
-        incomingFiles.handle(urls)
+        guard !urls.isEmpty else { return }
         presentMainWindowWhenReady()
+        incomingFiles.handle(urls)
         closeExtraMainWindowsAfterSceneUpdate()
     }
 
@@ -128,8 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("MRV_PROBE_IGNORED_OPEN_FILE")
             return true
         }
-        incomingFiles.handle([URL(fileURLWithPath: filename)])
         presentMainWindowWhenReady()
+        incomingFiles.handle([URL(fileURLWithPath: filename)])
         closeExtraMainWindowsAfterSceneUpdate()
         return true
     }
@@ -2151,7 +2166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try engine.startWorker()
                 // Let SwiftUI create and present its main scene before reporting success.
                 let deadline = ContinuousClock.now + .seconds(10)
-                while !NSApp.windows.contains(where: { $0.canBecomeMain && $0.isVisible }) {
+                while !NSApp.windows.contains(where: {
+                    AppWindowPresenter.isWorkspaceWindow($0) && $0.canBecomeMain &&
+                        $0.isVisible && !$0.isMiniaturized
+                }) {
                     guard ContinuousClock.now < deadline else {
                         throw SessionError.engineUnavailable
                     }
@@ -2197,6 +2215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        windowPresentationTask?.cancel()
         removePortableRegistry()
     }
 
@@ -2212,16 +2231,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         !isIntegrationProbe
     }
 
-    /// 開檔回呼可能早於 SwiftUI 建立視窗；沒有可顯示視窗時下一輪再試。
-    /// `application(_:open:)` 與 `didFinishLaunching` 會連續觸發，合併成一次 retry。
+    /// Finder 開檔可能早於 scene、解除最小化或應用程式 activation 完成。
+    /// 一次明確使用者操作只允許短暫、有上限的重試；已取得前景立即停止。
     private func presentMainWindowWhenReady() {
-        let first = presentAndRememberMainWindow()
-        guard WindowPresentationPolicy.shouldRetryAfterSceneReady(first) else { return }
-        guard !isWaitingToPresentMainWindow else { return }
-        isWaitingToPresentMainWindow = true
-        DispatchQueue.main.async { [self] in
-            isWaitingToPresentMainWindow = false
-            _ = presentAndRememberMainWindow()
+        windowPresentationTask?.cancel()
+        let presented = presentAndRememberMainWindow()
+        guard !presented else { return }
+        windowPresentationTask = Task { @MainActor [weak self] in
+            for attempt in 0..<WindowPresentationPolicy.presentationRetryDelays.count {
+                guard let delay = WindowPresentationPolicy.retryDelay(afterAttempt: attempt,
+                                                                      isPresented: false) else { return }
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                // Do not raise again if the asynchronous activation already succeeded.
+                if self.isRememberedMainWindowPresented() { return }
+                if self.presentAndRememberMainWindow() { return }
+            }
         }
     }
 
@@ -2245,12 +2270,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func isRememberedMainWindowPresented() -> Bool {
+        guard let window = keptMainWindow, AppWindowPresenter.isWorkspaceWindow(window) else { return false }
+        return WindowPresentationPolicy.isPresented(appIsActive: NSApp.isActive,
+                                                     windowIsKey: window.isKeyWindow,
+                                                     windowIsVisible: window.isVisible,
+                                                     windowIsMiniaturized: window.isMiniaturized)
+    }
+
     @discardableResult
-    private func presentAndRememberMainWindow() -> WindowPresentationAction {
+    private func presentAndRememberMainWindow() -> Bool {
         let outcome = AppWindowPresenter.present(application: NSApp, keeping: keptMainWindow)
         keptMainWindow = outcome.keptWindow
         logWindowOutcome(outcome)
-        return outcome.action
+        return isRememberedMainWindowPresented()
     }
 
     private func logWindowOutcome(_ outcome: WindowPresentationOutcome) {
@@ -2281,7 +2314,8 @@ enum AppWindowPresenter {
     ) -> WindowPresentationOutcome {
         let windows = application.windows
         let candidates = windows.map(candidate(from:))
-        let action = WindowPresentationPolicy.action(for: candidates)
+        let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
+        let action = WindowPresentationPolicy.action(for: candidates, rememberedIndex: rememberedIndex)
         activate(application)
         switch action {
         case .none:
@@ -2306,10 +2340,11 @@ enum AppWindowPresenter {
     ) -> WindowPresentationOutcome {
         let windows = application.windows
         let candidates = windows.map(candidate(from:))
+        let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         return closeExtraMainWindows(
             windows: windows,
             candidates: candidates,
-            action: WindowPresentationPolicy.action(for: candidates),
+            action: WindowPresentationPolicy.action(for: candidates, rememberedIndex: rememberedIndex),
             keeping: keptWindow
         )
     }
@@ -2322,6 +2357,8 @@ enum AppWindowPresenter {
     ) -> WindowPresentationOutcome {
         let rememberedIndex = keptWindow.flatMap { kept in
             windows.firstIndex(where: { $0 === kept })
+        }.flatMap { index in
+            candidates[index].canBecomeMain && !candidates[index].isPanel ? index : nil
         }
         let keptIndex = WindowPresentationPolicy.keptIndexForClosingExtras(
             rememberedIndex: rememberedIndex,
@@ -2338,7 +2375,7 @@ enum AppWindowPresenter {
         if let keptIndex {
             nextKept = windows[keptIndex]
         } else {
-            nextKept = keptWindow
+            nextKept = nil
         }
         return WindowPresentationOutcome(
             action: action,
@@ -2348,9 +2385,16 @@ enum AppWindowPresenter {
         )
     }
 
+    static func isWorkspaceWindow(_ window: NSWindow) -> Bool {
+        func containsMarker(_ view: NSView) -> Bool {
+            view is MainWorkspaceWindowMarkerView || view.subviews.contains(where: containsMarker)
+        }
+        return window.contentView.map { containsMarker($0) } ?? false
+    }
+
     private static func candidate(from window: NSWindow) -> WindowPresentationCandidate {
         WindowPresentationCandidate(
-            canBecomeMain: window.canBecomeMain,
+            canBecomeMain: window.canBecomeMain && isWorkspaceWindow(window),
             isVisible: window.isVisible,
             isMiniaturized: window.isMiniaturized,
             isPanel: window is NSPanel
@@ -2360,9 +2404,14 @@ enum AppWindowPresenter {
     }
 
     private static func activate(_ application: NSApplication) {
-        application.unhide(nil)
-        // Finder 用文件啟動時，無參數的 `activate()` 不會搶前景。
-        application.activate(ignoringOtherApps: true)
+        if application.isHidden { application.unhide(nil) }
+        guard !application.isActive else { return }
+        // macOS 14+ activation is cooperative/asynchronous. Keep the existing
+        // compatibility request as fallback for an explicit user open action.
+        application.activate()
+        if !application.isActive {
+            application.activate(ignoringOtherApps: true)
+        }
     }
 }
 
