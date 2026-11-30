@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Install native build prerequisites
         run: brew install pkgconf spice-gtk glib gstreamer meson ninja gettext gobject-introspection vala
       - name: Execute complete personal build from committed snapshot
@@ -52,6 +54,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Personal build script syntax
         run: bash -n BuildSupport/build-personal.sh
       - name: Swift toolchain
@@ -137,6 +141,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Install locked spice-gtk keg and candidate build tools
         run: brew install spice-gtk pkgconf meson ninja gettext gobject-introspection vala
       - name: Verify upstream archive and capture receive path evidence
@@ -177,6 +183,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Xcode and host architecture
         run: |
           xcodebuild -version
@@ -275,6 +283,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Download baseline preview
         uses: actions/download-artifact@v4
         with:
@@ -378,6 +388,20 @@ jobs:
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: |
           python3 BuildSupport/pruned-distribution-inventory.py --runtime "$RUNNER_TEMP/spice-candidate-runtime" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-distribution-inventory.json"
+      - name: Upload exact verified alpha DMG and bound evidence
+        if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-pruned-package
+          path: |
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.dmg
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.dmg.sha256
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.bom.json
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.bom.json.sha256
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/pruned-package-evidence.json
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-distribution-inventory.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload candidate runtime staging evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -408,3 +432,142 @@ jobs:
             ${{ runner.temp }}/spice-candidate-runtime/candidate-package/*.dmg.sha256
           if-no-files-found: warn
           retention-days: 14
+
+  consolidate-branches:
+    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify both branch histories are preserved then delete redundant branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          main="$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)"
+          test "$main" = "$GITHUB_SHA"
+          for item in 'fix/stability-security-audit:df0652e5079f16c53abdfe51c4bcd14b62d2b4e8' 'release/source-alpha.1:f2ef3b4e9babdef38e5966b56b1ae143b00979c3'; do
+            branch="${item%:*}"
+            expected="${item##*:}"
+            actual="$(gh api "repos/$GH_REPO/git/ref/heads/$branch" --jq .object.sha)"
+            test "$actual" = "$expected"
+            gh api "repos/$GH_REPO/compare/$expected...$main" | jq -e '.status == "ahead" or .status == "identical"' >/dev/null
+          done
+          test "$(gh api "repos/$GH_REPO/pulls?state=open&per_page=1" --jq length)" = 0
+          gh api --method DELETE "repos/$GH_REPO/git/refs/heads/fix/stability-security-audit"
+          gh api --method DELETE "repos/$GH_REPO/git/refs/heads/release/source-alpha.1"
+          gh api "repos/$GH_REPO/branches?per_page=100" | jq -e 'map(.name) == ["main"]'
+
+  publish-alpha-dmg:
+    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]') }}
+    needs: [core, app, spice-source-audit, spice-candidate-runtime]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.1.0-alpha.1
+      SOURCE_SHA: 7ad73baff153baf52376393f11c7b29cf6361245
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: alpha-pruned-package
+          path: inputs/pruned
+      - uses: actions/download-artifact@v4
+        with:
+          name: MacRemoteViewer-arm64-preview
+          path: inputs/baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: spice-gtk-candidate-native-test-only
+          path: inputs/native
+      - name: Bind exact DMG, source and notice assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, shutil
+          from pathlib import Path
+
+          def one(root, pattern):
+              matches = list(Path(root).rglob(pattern))
+              if len(matches) != 1 or not matches[0].is_file():
+                  raise ValueError(f"expected one {pattern}: {matches}")
+              return matches[0]
+
+          def digest(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          def require(value, message):
+              if not value:
+                  raise ValueError(message)
+
+          out = Path("release-assets")
+          out.mkdir()
+          inv = one("inputs/pruned", "pruned-distribution-inventory.json")
+          review = json.loads(inv.read_text())
+          report = one("inputs/pruned", "pruned-package-evidence.json")
+          evidence = json.loads(report.read_text())
+          image = one("inputs/pruned", "*.dmg")
+          bom = one("inputs/pruned", "*.bom.json")
+          require(review["release_ready"] is False and evidence["release_ready"] is False, "unexpected review status")
+          require(evidence["mounted_copy_verified"] is True and evidence["startup"] == "passed", "unverified DMG")
+          require(review["signed_file_count"] == evidence["retained_macho_count"] == 59, "unexpected inventory")
+          require(digest(image) == evidence["pruned_dmg_sha256"] == review["evidence_sha256"]["pruned_dmg"], "DMG binding")
+          require(digest(bom) == evidence["pruned_sbom_sha256"] == review["evidence_sha256"]["pruned_bom"], "SBOM binding")
+          require(digest(report) == review["evidence_sha256"]["pruned_package"], "report binding")
+          require(one("inputs/pruned", "*.dmg.sha256").read_text().split() == [digest(image), image.name], "DMG checksum")
+          require(one("inputs/pruned", "*.bom.json.sha256").read_text().split() == [digest(bom), bom.name], "SBOM checksum")
+          tasks = review["review_queue"]["task_counts"]
+          require(not tasks.get("resolve-missing-source-bytes") and not tasks.get("resolve-notice-evidence"), "retained source/notice candidates missing")
+          mapping = {
+              "notices": ("inputs/baseline", "*.notices.zip"),
+              "audit": ("inputs/baseline", "*.dependency-audit.json"),
+              "native_manifest": ("inputs/baseline", "native-build.json"),
+              "recipe_evidence": ("inputs/baseline", "homebrew-recipe-evidence.zip"),
+              "cocoa_evidence": ("inputs/baseline", "cocoaspice-source-evidence.zip"),
+              "upstream_evidence": ("inputs/baseline", "homebrew-upstream-evidence.zip"),
+              "git_evidence": ("inputs/baseline", "homebrew-git-source-evidence.zip"),
+              "inline_evidence": ("inputs/baseline", "homebrew-inline-patch-evidence.zip"),
+              "local_patch_evidence": ("inputs/baseline", "homebrew-local-patch-evidence.zip"),
+              "source_evidence": ("inputs/native", "spice-gtk-candidate-source-evidence.zip"),
+          }
+          for key, (root, pattern) in mapping.items():
+              path = one(root, pattern)
+              require(digest(path) == review["inherited_parent_evidence_sha256"][key], "source evidence mismatch: " + key)
+              shutil.copy2(path, out / path.name)
+          stem = "MacRemoteViewer-0.1.0-alpha.1-arm64"
+          shutil.copy2(image, out / (stem + ".dmg"))
+          shutil.copy2(bom, out / (stem + ".bom.json"))
+          shutil.copy2(inv, out / inv.name)
+          shutil.copy2(report, out / report.name)
+          for suffix in (".dmg", ".bom.json"):
+              p = out / (stem + suffix)
+              (out / (p.name + ".sha256")).write_text(f"{digest(p)}  {p.name}\n")
+          (out / "SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(out.iterdir())))
+          PY
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+      - name: Attach experimental alpha assets to existing prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e '.prerelease == true and .draft == false and (.assets | length) == 0' >/dev/null
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          首個 Alpha 預發布版，Apple Silicon ARM64。
+          
+          - 下載 MacRemoteViewer-0.1.0-alpha.1-arm64.dmg；這是經 CI 驗證的精簡實驗候選安裝檔，內部仍保留 test-only 警示。
+          - 專案原創程式碼 GPL-3.0-only，第三方保留各自授權。附上同一建置的原始碼、Formula、Patch、授權候選與 SBOM 證據；完整對應原始碼及第三方散布審查尚未證實完成，請勿視為授權合規認證。
+          - Ad-hoc 簽章，未經 Apple 公證；真實 PVE／Debian 驗收尚未完成。
+          - 修正滑鼠釋放說明、文字重疊、雙擊 .vv 切到前景及 Command 卡鍵。
+          - 下載後可用 SHA256SUMS.txt 核對檔案。原始碼 Tag 與建置一致。
+          NOTES
+          gh release upload "$TAG" release-assets/*
+          gh release edit "$TAG" --title "Mac Remote Viewer v0.1.0-alpha.1" --notes-file "$RUNNER_TEMP/notes.md" --prerelease
+          gh release view "$TAG" --json assets,isPrerelease,url | jq -e '.isPrerelease and ([.assets[].name] | index("MacRemoteViewer-0.1.0-alpha.1-arm64.dmg") != null)'
