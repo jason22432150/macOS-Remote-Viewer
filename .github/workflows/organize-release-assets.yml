@@ -1,0 +1,116 @@
+name: Organize Alpha release assets
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/organize-release-assets.yml'
+permissions:
+  contents: read
+jobs:
+  organize:
+    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event.head_commit.message == 'organize-alpha-release-assets' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Preserve verified public source evidence and leave only DMG on installation release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          repo = "jason22432150/macOS-Remote-Viewer"
+          tag = "v0.1.0-alpha.1"
+          archive_tag = "v0.1.0-alpha.1-source-evidence"
+          source_sha = "7ad73baff153baf52376393f11c7b29cf6361245"
+          dmg_name = "MacRemoteViewer-0.1.0-alpha.1-arm64.dmg"
+          original_id = 463692055
+          expected = json.loads(r'''[{"id":813882578,"name":"cocoaspice-source-evidence.zip","size":2410956,"digest":"sha256:5d9eda6f213fb823daa8a370a0a333ac1f92de1ddddaa609a1205e3e4750df5a"},{"id":813882579,"name":"homebrew-git-source-evidence.zip","size":1038796,"digest":"sha256:94339cb584570bafbf3ecb17b04f4debc7d598f7dfc25489749d3412e6135ec6"},{"id":813882602,"name":"homebrew-inline-patch-evidence.zip","size":2875,"digest":"sha256:59916b951293a9e0fdfba445f256e2c4425026a046528a16cb043ab84765bc6f"},{"id":813882605,"name":"homebrew-local-patch-evidence.zip","size":8663,"digest":"sha256:ce1cae9e59567c13d8967ab72a9d1d8b9040eeb05997c1ec5d3707d0534a82c6"},{"id":813882607,"name":"homebrew-recipe-evidence.zip","size":80477,"digest":"sha256:0c500b7769aef83d985f7ecf68af26815d399df3606fda2fce91c755f770b696"},{"id":813882616,"name":"homebrew-upstream-evidence.zip","size":225991815,"digest":"sha256:476539aee91de25397e0cdd0dca73b7eeb584b99314eb536aa144b306f257409"},{"id":813882549,"name":"MacRemoteViewer-0.1.0-alpha.1-arm64.bom.json","size":121085,"digest":"sha256:b8f36fc45ade04c8fcca04ce3c2bd8741c730d12fce48b0d36463079a37d13c4"},{"id":813882546,"name":"MacRemoteViewer-0.1.0-alpha.1-arm64.bom.json.sha256","size":111,"digest":"sha256:7ae4ee910d5da33b780afc2cc5c31ac598a62325b38c7e67e378ef4080dab97a"},{"id":813882548,"name":"MacRemoteViewer-0.1.0-alpha.1-arm64.dmg","size":16047665,"digest":"sha256:332b45124a7e374138b61ed5b8de808849616a506de763e174df939b57d8b27d"},{"id":813882551,"name":"MacRemoteViewer-0.1.0-alpha.1-arm64.dmg.sha256","size":106,"digest":"sha256:c52a13a22301e75c75f67f1586267781e039481fc12cb804d148b0f67815ec3c"},{"id":813882541,"name":"MacRemoteViewer-0.1.0-arm64.dependency-audit.json","size":26842,"digest":"sha256:ab275a4bdd3535cca21c86357e92b57ac21219ff7e3ed420e3547cad7511b1ac"},{"id":813882572,"name":"MacRemoteViewer-0.1.0-arm64.notices.zip","size":356047,"digest":"sha256:f09bd78bcbe80015b297c7b77689d53c003f5e6dfc23fea99759180cf7540dc1"},{"id":813882645,"name":"native-build.json","size":5075,"digest":"sha256:f4f5b68aa269ffbe7a68a4263c29f2f724a82c8b51f8f461f810666f8f603ee9"},{"id":813882647,"name":"pruned-distribution-inventory.json","size":150832,"digest":"sha256:08697047b65f8d443d722bc97d44a1ed995c4e18e12714a0adf1e22088ddae5a"},{"id":813882659,"name":"pruned-package-evidence.json","size":2198,"digest":"sha256:26a74698396a901680d39d117283208106a1ddd25e77adab7b383ae14c022c3c"},{"id":813882577,"name":"SHA256SUMS.txt","size":1645,"digest":"sha256:a247dcdfb829cc5bb03120be8525c9e516f619a62d98ff30b3618fb4545af586"},{"id":813882658,"name":"spice-gtk-candidate-source-evidence.zip","size":2091047,"digest":"sha256:4a13dff0169a085cd72395ce2f6fc6a75a970357047b903a5f43acb5d10a3693"}]''')
+          supporting = {row["name"]: row for row in expected if row["name"] != dmg_name}
+          installer = next(row for row in expected if row["name"] == dmg_name)
+
+          def gh(*args):
+              return subprocess.check_output(["gh", *args], text=True)
+
+          def api(path):
+              return json.loads(gh("api", "repos/" + repo + "/" + path))
+
+          def release(which):
+              return api("releases/tags/" + which)
+
+          def check(condition, message):
+              if not condition:
+                  raise ValueError(message)
+
+          def same(actual, want):
+              return all(actual[k] == want[k] for k in ("name", "size", "digest")) and actual["state"] == "uploaded"
+
+          def verify_tag(which):
+              check(api("git/ref/tags/" + which)["object"]["sha"] == source_sha, "tag source mismatch")
+
+          verify_tag(tag)
+          current = release(tag)
+          check(current["id"] == original_id and current["prerelease"] and not current["draft"], "unexpected installation release")
+          existing = {row["name"]: row for row in current["assets"]}
+          check(dmg_name in existing and same(existing[dmg_name], installer), "installer changed")
+          check(all(name in supporting or name == dmg_name for name in existing), "unexpected original asset")
+          for name, asset in existing.items():
+              want = installer if name == dmg_name else supporting[name]
+              check(asset["id"] == want["id"] and same(asset, want), "original asset changed: " + name)
+
+          notes = Path("source-notes.md")
+          notes.write_text("Supplementary source, license-candidate, SBOM and verification evidence for the exact v0.1.0-alpha.1 build. The installation DMG is on the [main release](https://github.com/" + repo + "/releases/tag/" + tag + "). These retained archives are not a certification of complete corresponding source or distribution clearance. Third-party terms remain applicable.\n")
+          known = {item["tag_name"] for item in api("releases?per_page=100")}
+          if archive_tag not in known:
+              gh("release", "create", archive_tag, "--target", source_sha, "--prerelease", "--latest=false", "--title", "v0.1.0-alpha.1 — Source and license evidence", "--notes-file", str(notes))
+          verify_tag(archive_tag)
+          archive = release(archive_tag)
+          check(archive["prerelease"] and not archive["draft"], "evidence release not public")
+          archive_assets = {row["name"]: row for row in archive["assets"]}
+          check(set(archive_assets) <= set(supporting), "unexpected evidence asset")
+          work = Path("supporting-assets")
+          work.mkdir()
+          for name, want in supporting.items():
+              if name in archive_assets:
+                  check(same(archive_assets[name], want), "existing copy differs: " + name)
+                  continue
+              check(name in existing, "missing original: " + name)
+              gh("release", "download", tag, "--pattern", name, "--dir", str(work))
+              path = work / name
+              with path.open("rb") as stream:
+                  digest = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+              check(path.stat().st_size == want["size"] and digest == want["digest"], "download mismatch: " + name)
+              gh("release", "upload", archive_tag, str(path))
+          archive_assets = {row["name"]: row for row in release(archive_tag)["assets"]}
+          check(set(archive_assets) == set(supporting), "archive incomplete")
+          check(all(same(archive_assets[name], want) for name, want in supporting.items()), "uploaded archive differs")
+
+          # Publish the permanent evidence link BEFORE deleting the original copies.
+          install_notes = Path("installation-notes.md")
+          install_notes.write_text("Apple Silicon ARM64 Alpha 預發布版，下載下方 DMG 即可。\n\n"
+              "- 修正滑鼠釋放說明、文字重疊、雙擊 .vv 切到前景及 Command 卡鍵。\n"
+              "- Ad-hoc 簽章，未經 Apple 公證；真實 PVE／Debian 驗收尚未完成，內部保留實驗版警示。\n"
+              "- 原創程式碼 GPL-3.0-only；第三方維持各自授權。\n"
+              "- DMG SHA-256: `" + installer["digest"].split(":")[1] + "`\n"
+              "- [第三方來源、授權候選及建置證據](https://github.com/" + repo + "/releases/tag/" + archive_tag + ")（完整對應原始碼與散布審查仍未證實完成）。\n")
+          gh("release", "edit", tag, "--notes-file", str(install_notes), "--prerelease")
+          for name, want in supporting.items():
+              current = release(tag)
+              assets = {row["name"]: row for row in current["assets"]}
+              check(dmg_name in assets and same(assets[dmg_name], installer), "installer changed before cleanup")
+              if name in assets:
+                  check(assets[name]["id"] == want["id"] and same(assets[name], want), "original changed before cleanup")
+                  check(same(archive_assets[name], want), "missing verified copy")
+                  gh("api", "--method", "DELETE", "repos/" + repo + "/releases/assets/" + str(want["id"]))
+          final = release(tag)["assets"]
+          check(len(final) == 1 and same(final[0], installer) and final[0]["id"] == installer["id"], "installation release not DMG-only")
+          print("MRV_RELEASE_DMG_ONLY_OK")
+          PY
