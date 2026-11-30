@@ -714,6 +714,10 @@ def make_dmg(app: Path, dist_dir: Path, bom_path: Path, *, candidate_test_only: 
     notices = ROOT / "ThirdPartyNotices" / "NOTICE.md"
     if notices.exists():
         shutil.copy2(notices, stage / "NOTICE.md")
+    license_path = ROOT / "LICENSE"
+    if not license_path.is_file() or license_path.is_symlink():
+        raise BundleError("missing or invalid project LICENSE")
+    shutil.copy2(license_path, stage / "LICENSE")
 
     dmg_path = dist_dir.resolve() / f"{artifact_stem}.dmg"
     create_compressed_dmg(

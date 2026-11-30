@@ -29,6 +29,15 @@ def sha256(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def verify_project_license(mount):
+    expected = HERE.parent / "LICENSE"
+    actual = mount / "LICENSE"
+    if (not expected.is_file() or expected.is_symlink()
+            or not actual.is_file() or actual.is_symlink()
+            or sha256(expected) != sha256(actual)):
+        raise ValueError("missing or changed project LICENSE")
+
+
 def verify_mounted(mount, bom_path):
     app = mount / APP_NAME
     if not app.is_dir() or app.is_symlink():
@@ -40,6 +49,7 @@ def verify_mounted(mount, bom_path):
         raise ValueError("missing installation instructions or notices")
     if sha256(mount / "bom.json") != sha256(bom_path):
         raise ValueError("embedded SBOM differs from published SBOM")
+    verify_project_license(mount)
     bom = json.loads(bom_path.read_text())
     with (app / "Contents" / "Info.plist").open("rb") as handle:
         info = plistlib.load(handle)

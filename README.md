@@ -55,7 +55,7 @@ swift test
 
 ## 個人自用：優先使用精簡版
 
-本專案目前只以自己的 Apple Silicon Mac 和 PVE Guest 為驗收目標。先完成本機安裝及真實 Guest 測試，不再以企業級稽核、公開 Release、Intel 或 Developer ID 公證為必要條件。第三方授權仍須遵守，不公開散布候選安裝檔。
+本專案以 Apple Silicon Mac 和 PVE Guest 的個人使用為主要目標。維護者已決定準備首個公開預發布版 `v0.1.0-alpha.1`，優先採用精簡版；第三方散布審查及真實 Guest 驗收尚未完成，候選 DMG 仍不得作為公開 Release。Intel 與 Developer ID 公證不屬於本次 Alpha 目標。
 
 使用完整 Xcode、Python 3.11+、已安裝的 Homebrew 建置工具（pkgconf、spice-gtk、glib、gstreamer、meson、ninja、gettext、gobject-introspection、vala）及 lockfile 內的版本。建置前先核對版本；若 Homebrew 已更新，腳本會停止而不是自動降級或改寫套件。
 
@@ -81,7 +81,7 @@ bash BuildSupport/build-personal.sh
 影響：寫入 `dist/` 與 `build/package/`，不修改 Homebrew 套件。  
 預期：出現 `dist/MacRemoteViewer-*-arm64.dmg`、`.sha256`；映像內有 App、「應用程式」捷徑與 `如何開啟.txt`。
 
-目前不建立 GitHub Release，也不要把 `dist/` 或個人建置安裝檔提交進 git。
+正式公開 Release 須待散布證據與驗收完成；不要把 `dist/` 或個人建置安裝檔提交進 git。首版準備流程見 [Alpha 發布清單](docs/alpha-release-preparation.md)。
 
 對方打開 DMG 後：
 
@@ -153,3 +153,8 @@ Swift Core 的 macOS 14 設定不代表打包後 App 支援 macOS 14。打包工
 預覽 DMG 內含 `bom.json`（CycloneDX 1.6），CI 另上傳同一份 `*.bom.json` 與 SHA-256。清單以最終 ad-hoc 簽署後的 Mach-O 為準，包含 bundle 相對路徑、架構、load commands、rpath 與檔案雜湊；由 Homebrew 複製的檔案另記原始雜湊與實際 Cellar formula／keg 版本（可辨識時）。現成 App 中來源不明的二進位會明確標記，不假定版本。這是二進位物料清單，尚未完整枚舉靜態相依、授權義務、系統函式庫或漏洞；不可視為完整供應鏈證明。`native-build.json` 仍記錄直接版本鎖定及建置環境。正式發布流程要求 SBOM 與校驗檔一併存在。
 
 CI 另外使用固定 CycloneDX Schema revision 驗證 SBOM 與簽署後 App 內所有 Mach-O 的檔案雜湊，並核對每個實際內嵌 Homebrew keg 的版本、安裝收據及打包前來源雜湊。`*.dependency-audit.json` 記錄 OSV Homebrew advisory IDs、覆蓋狀態和時間；`*.notices.zip` 收集實際 keg 的授權候選文字及雜湊，缺漏仍需人工處理。OSV 無匹配不等於無漏洞，API 故障／未辨識 tap 不算掃描完成。預覽可保留，但建立發布草稿須完整查詢並人工審查漏洞、授權及實機測試。這些檔案不是完整的傳遞依賴重建鎖或授權合規證明。
+
+
+## 授權
+
+本專案維護者有權授權的原創程式碼採用 **GNU General Public License v3.0 only（SPDX: GPL-3.0-only）**，完整條款見 [LICENSE](LICENSE)。第三方程式碼與函式庫維持其各自授權及著作權聲明，詳見 [ThirdPartyNotices/NOTICE.md](ThirdPartyNotices/NOTICE.md)。GPL-3.0 不替代第三方散布義務，也不表示所有候選安裝檔已可發布。

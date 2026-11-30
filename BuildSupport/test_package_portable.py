@@ -494,6 +494,22 @@ class PortablePackagingTests(unittest.TestCase):
                 pack.find_openssl_modules({**linked, "libcrypto.4.dylib":
                                            unrelated.parent / "libcrypto.4.dylib"})
 
+    def test_mounted_project_license_matches_committed_text(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            license_path = root / "LICENSE"
+            with self.assertRaisesRegex(ValueError, "project LICENSE"):
+                dmg.verify_project_license(root)
+            license_path.write_bytes((dmg.HERE.parent / "LICENSE").read_bytes())
+            dmg.verify_project_license(root)
+            license_path.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "project LICENSE"):
+                dmg.verify_project_license(root)
+            license_path.unlink()
+            license_path.symlink_to(dmg.HERE.parent / "LICENSE")
+            with self.assertRaisesRegex(ValueError, "project LICENSE"):
+                dmg.verify_project_license(root)
+
     def test_mounted_dmg_rejects_bad_install_shortcut_and_changed_bom(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

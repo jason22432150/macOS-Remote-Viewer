@@ -192,7 +192,7 @@ jobs:
       - name: Validate patched CocoaSpice GPU lifetime invariants
         run: python3 BuildSupport/cocoaspice/check_gpu_lifetime.py ThirdParty/CocoaSpice
       - name: Snapshot exact CocoaSpice overlay source before building
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/cocoaspice-source-evidence.py --checkout ThirdParty/CocoaSpice --snapshot "$RUNNER_TEMP/cocoaspice-source-before.json"
       - name: Debug build
         run: xcodebuild -project MacRemoteViewer.xcodeproj -scheme MacRemoteViewer -configuration Debug -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -derivedDataPath "$RUNNER_TEMP/mrv-debug" CODE_SIGNING_ALLOWED=NO build
@@ -214,22 +214,22 @@ jobs:
       - name: Audit bundled keg versions, notices and OSV advisories
         run: python3 BuildSupport/audit-dependencies.py dist/*.bom.json --manifest "$RUNNER_TEMP/native-build.json"
       - name: Archive installed Homebrew recipe and FFmpeg binary metadata
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/homebrew-recipe-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --output dist/homebrew-recipe-evidence.zip
       - name: Archive CocoaSpice source and overlay build evidence
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/cocoaspice-source-evidence.py --checkout ThirdParty/CocoaSpice --snapshot "$RUNNER_TEMP/cocoaspice-source-before.json" --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --output dist/cocoaspice-source-evidence.zip
       - name: Collect hash-pinned Homebrew upstream source candidates across observed kegs
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/homebrew-upstream-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-upstream-evidence.zip
       - name: Collect pinned x264 Git source evidence
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/homebrew-git-source-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-git-source-evidence.zip
       - name: Archive exact Homebrew inline patch evidence
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/homebrew-inline-patch-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-inline-patch-evidence.zip
       - name: Archive pinned historical GLib local patch candidate
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: python3 BuildSupport/homebrew-local-patch-evidence.py --bom dist/*.bom.json --native-manifest "$RUNNER_TEMP/native-build.json" --recipes dist/homebrew-recipe-evidence.zip --output dist/homebrew-local-patch-evidence.zip
       - name: Verify DMG checksum
         run: |
@@ -297,7 +297,7 @@ jobs:
           "$RUNNER_TEMP/candidate-sbom-venv/bin/python" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/candidate-sbom-venv/bin/python" BuildSupport/validate-sbom.py "$RUNNER_TEMP/spice-candidate-runtime"/candidate-package/*.bom.json --app "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app"
       - name: Inventory candidate distribution evidence without granting approval
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: |
           python3 BuildSupport/distribution-inventory.py \
             --baseline baseline-preview \
@@ -375,7 +375,7 @@ jobs:
         run: |
           python3 BuildSupport/test-spice-compressed-stream.py --baseline "$RUNNER_TEMP/spice-candidate-runtime/mounted-copy/Mac Remote Viewer.app" --reduced "$RUNNER_TEMP/spice-candidate-runtime/pruned-dmg/mounted-copy/Mac Remote Viewer.app" --output "$RUNNER_TEMP/spice-candidate-runtime/spice-stream"
       - name: Reconcile pruned mounted DMG distribution review without approval
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_audit }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_audit) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[distribution-review]')) }}
         run: |
           python3 BuildSupport/pruned-distribution-inventory.py --runtime "$RUNNER_TEMP/spice-candidate-runtime" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-distribution-inventory.json"
       - name: Upload candidate runtime staging evidence

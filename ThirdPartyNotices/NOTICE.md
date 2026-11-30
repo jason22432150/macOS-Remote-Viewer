@@ -69,3 +69,6 @@ FFmpeg 連結 CI 已確認 `libgstlibav.dylib` 為唯一直接外部 consumer。
 
 
 精簡測試 DMG 使用獨立 CycloneDX SBOM，僅移除實際已裁減的檔案與空元件群組，保留修改版 spice-gtk 及其餘元件來源資訊。NOTICE 仍保守保留原始資訊，不代表剩餘元件已完成授權審查；僅 CI 驗證，禁止正式散布。
+
+
+維護者已選擇原創程式碼 GPL-3.0-only，完整條款見根目錄 LICENSE。第三方元件原授權不變；不得將 Apache/LGPL 等第三方程式碼的既有著作權及授權聲明移除。精簡版 2394eb1 的實際 SBOM 已確認移除 FFmpeg、LAME 等九個 signed-file 群組，仍需逐一審查保留元件及靜態相依，不能以原創程式碼的 GPL 決策代替散布審查。
