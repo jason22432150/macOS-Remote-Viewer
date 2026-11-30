@@ -100,7 +100,8 @@ bash BuildSupport/build-personal.sh
 - 也可拖放到視窗或 Dock 圖示，或用選單「開啟 .vv…」
 - 快捷鍵依連線檔：全螢幕、釋放游標、`Ctrl+Alt+Ins` 傳送 `Ctrl+Alt+Del`（不是原組合）。
 - 遠端畫面上方持續顯示目前連線的滑鼠／鍵盤釋放快捷鍵（預設 `Control + Option + R`），適用絕對與相對滑鼠。若快捷鍵無效，按 `Command + Tab` 切換 App，或選擇「工作階段 → 釋放滑鼠／鍵盤」。重新點擊遠端畫面即可恢復控制。相對滑鼠可切換回絕對滑鼠以解除相對擷取。
-- 剪貼簿由 CocoaSpice／spice-vdagent 自動雙向同步；Guest 需安裝 spice-vdagent
+- 剪貼簿由 CocoaSpice／spice-vdagent 自動雙向同步；Guest 需安裝 spice-vdagent。
+- Mac Command 對應遠端 Super／Windows 鍵，而非 Ctrl。Linux 終端機通常使用 `Control + Shift + V` 貼上、`Control + Shift + C` 複製；一般 GUI 可使用 `Control + V`／`Control + C`。Command 組合鍵的非修飾鍵採單次按下／放開，避免 macOS 選單攔截 KeyUp 後遠端卡鍵；普通按鍵及 Ctrl 組合仍保留按住行為。
 - 依視窗調整 guest 解析度也走 vdagent。Windows 通常會立刻改；Linux（尤其 Kali 預設 XFCE）常只更新 xrandr 可用模式、桌面不套用。可在 guest 執行 `xrandr --output Virtual-1 --auto`，或在設定改選固定解析度
 
 ## 已知限制

@@ -79,6 +79,60 @@ public enum KeyboardMapping {
         return events
     }
 
+    /// Ordinary keys retain their down/up lifetime for guest auto-repeat.
+    /// AppKit can deliver Command keyDown through performKeyEquivalent without
+    /// a corresponding keyUp to the canvas. Treat new Command chords as a
+    /// balanced click; the modifier itself remains tracked until released.
+    public static func keyEvents(
+        macKeyCode: Int,
+        isDown: Bool,
+        isRepeat: Bool,
+        control: Bool,
+        option: Bool,
+        shift: Bool,
+        command: Bool,
+        pressedScancodes: inout Set<Int>
+    ) -> [KeyEvent] {
+        var events = syncModifiers(control: control, option: option, shift: shift,
+                                   command: command, pressedScancodes: &pressedScancodes)
+        if macKeyCode == 113 {
+            // Preserve the existing special Pause path.
+            events.append(KeyEvent(pressed: isDown, scancode: 0, isPause: true))
+            return events
+        }
+        guard let scancode = xtScancode(forMacKeyCode: macKeyCode) else { return events }
+        if isDown {
+            guard !isRepeat, !pressedScancodes.contains(scancode) else { return events }
+            if command && !modifierScancodes.contains(scancode) {
+                events.append(KeyEvent(pressed: true, scancode: scancode))
+                events.append(KeyEvent(pressed: false, scancode: scancode))
+            } else {
+                events += apply(scancode: scancode, isDown: true, pressedScancodes: &pressedScancodes)
+            }
+        } else {
+            events += apply(scancode: scancode, isDown: false, pressedScancodes: &pressedScancodes)
+        }
+        return events
+    }
+
+    private static let modifierScancodes: Set<Int> = [
+        leftControl, rightControl, leftShift, rightShift,
+        leftOption, rightOption, leftCommand, rightCommand
+    ]
+
+    /// Release ordinary keys before modifiers so the guest cannot observe a
+    /// held letter after Super/Ctrl is released during focus loss.
+    public static func releaseAll(pressedScancodes: inout Set<Int>) -> [KeyEvent] {
+        let ordered = pressedScancodes.sorted { lhs, rhs in
+            let leftModifier = modifierScancodes.contains(lhs)
+            let rightModifier = modifierScancodes.contains(rhs)
+            if leftModifier != rightModifier { return !leftModifier }
+            return lhs < rhs
+        }
+        pressedScancodes.removeAll()
+        return ordered.map { KeyEvent(pressed: false, scancode: $0) }
+    }
+
     private static func syncGroup(
         isDown: Bool,
         scancodes: [Int],

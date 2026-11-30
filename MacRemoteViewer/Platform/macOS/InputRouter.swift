@@ -109,40 +109,21 @@ final class InputRouter {
             )
         }
 
-        var events = KeyboardMapping.syncModifiers(
+        guard event.type == .keyDown || event.type == .keyUp else { return [] }
+        return KeyboardMapping.keyEvents(
+            macKeyCode: Int(event.keyCode),
+            isDown: event.type == .keyDown,
+            isRepeat: event.type == .keyDown && event.isARepeat,
             control: flags.contains(.control),
             option: flags.contains(.option),
             shift: flags.contains(.shift),
             command: flags.contains(.command),
             pressedScancodes: &pressedScancodes
         )
-
-        if event.keyCode == 113 {
-            events.append(KeyEvent(pressed: event.type == .keyDown, scancode: 0, isPause: true))
-            return events
-        }
-        guard let scancode = KeyboardMapping.xtScancode(forMacKeyCode: Int(event.keyCode)) else {
-            return events
-        }
-        let pressed = event.type == .keyDown && !event.isARepeat
-        let released = event.type == .keyUp
-        guard pressed || released else { return events }
-        if pressed {
-            if !pressedScancodes.contains(scancode) {
-                pressedScancodes.insert(scancode)
-                events.append(KeyEvent(pressed: true, scancode: scancode))
-            }
-        } else if pressedScancodes.contains(scancode) {
-            pressedScancodes.remove(scancode)
-            events.append(KeyEvent(pressed: false, scancode: scancode))
-        }
-        return events
     }
 
     func releaseAll() -> [KeyEvent] {
-        let events = pressedScancodes.map { KeyEvent(pressed: false, scancode: $0) }
-        pressedScancodes.removeAll()
-        return events
+        KeyboardMapping.releaseAll(pressedScancodes: &pressedScancodes)
     }
 
     func matches(_ chord: HotKeyChord, event: NSEvent) -> Bool {

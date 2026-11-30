@@ -70,6 +70,7 @@ final class RemoteCanvasView: MTKView {
     private var captureWatchdog: Task<Void, Never>?
     private var priorMouseMovedEvents = false
     private var lastRelativeRequest = false
+    private var lastInputEligible = false
     private let captureLogger = Logger(subsystem: "local.MacRemoteViewer", category: "mouse-capture")
     private var isRelativeCaptured: Bool { Self.captureOwner === self }
 
@@ -242,6 +243,9 @@ final class RemoteCanvasView: MTKView {
                 object: window
             )
         }
+        NotificationCenter.default.removeObserver(
+            self, name: NSApplication.didResignActiveNotification, object: nil
+        )
         if newWindow == nil {
             releaseKeys()
             showLocalCursor()
@@ -263,6 +267,12 @@ final class RemoteCanvasView: MTKView {
                 selector: #selector(windowDidResignKey(_:)),
                 name: NSWindow.didResignKeyNotification,
                 object: window
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(windowDidResignKey(_:)),
+                name: NSApplication.didResignActiveNotification,
+                object: NSApp
             )
             if isActive {
                 window.makeFirstResponder(self)
@@ -397,16 +407,23 @@ final class RemoteCanvasView: MTKView {
         delegate = nil
         metalRenderer = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
     }
 
     func updateCaptureEligibility(requested: Bool, connected: Bool, hasDisplay: Bool) {
-        if lastRelativeRequest != requested || !connected || !hasDisplay {
-            // The controller has released remote input; clear local tracking too.
+        let eligible = connected && hasDisplay
+        if lastRelativeRequest != requested || (lastInputEligible && !eligible) {
+            // Never discard a tracked key-down without attempting remote
+            // release, including display loss while still connected.
+            releaseKeys()
+        }
+        if !requested || !eligible { endRelativeCapture() }
+        if !eligible {
             _ = router?.releaseAll()
-            if !requested || !connected || !hasDisplay { endRelativeCapture() }
-            if !connected || !hasDisplay { showLocalCursor() }
+            showLocalCursor()
         }
         lastRelativeRequest = requested
+        lastInputEligible = eligible
     }
 
     /// Capture is explicit: an actual click, a key window and an accepted server mode.
