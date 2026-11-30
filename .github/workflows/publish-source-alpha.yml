@@ -6,11 +6,12 @@ permissions:
   contents: read
 jobs:
   publish:
-    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.ref == 'refs/heads/release/source-alpha.1' && github.event.head_commit.message == 'release: publish source-only v0.1.0-alpha.1' }}
+    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.ref == 'refs/heads/release/source-alpha.1' && github.event.head_commit.message == 'publish-source-alpha-1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
