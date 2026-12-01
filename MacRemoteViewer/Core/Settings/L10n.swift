@@ -43,6 +43,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case chooseRecoveryVVMessage
     case freshConnectionHint
     case settingsMouse
+    case showLocalCursor
+    case showLocalCursorHelp
     case settingsLanguage
     case settingsConnectionFile
     case settingsDisplay
@@ -183,6 +185,8 @@ public enum L10n {
         .chooseRecoveryVVMessage: "請選擇剛從可信任 PVE 下載的新 .vv 連線檔",
         .freshConnectionHint: "請重新從可信任的 PVE 下載 .vv。開啟後會建立新分頁，保留目前的錯誤或斷線分頁；不會自動重試舊票證。",
         .settingsMouse: "滑鼠",
+        .showLocalCursor: "顯示本機游標",
+        .showLocalCursorHelp: "預設開啟。關閉時只在擷取的遠端畫面內隱藏 macOS 游標，不影響遠端游標。相對滑鼠擷取時本機游標會停在固定位置。",
         .settingsLanguage: "語言",
         .settingsConnectionFile: "連線檔",
         .settingsDisplay: "畫面",
@@ -287,6 +291,8 @@ public enum L10n {
         .chooseRecoveryVVMessage: "Choose a newly downloaded .vv file from your trusted PVE server",
         .freshConnectionHint: "Download a fresh .vv from your trusted PVE server. Opening it creates a new tab and keeps this failed or disconnected tab; the old ticket is not retried automatically.",
         .settingsMouse: "Mouse",
+        .showLocalCursor: "Show local cursor",
+        .showLocalCursorHelp: "On by default. When off, hide the macOS cursor only over a captured remote display; the guest cursor is unchanged. The local cursor stays stationary during relative capture.",
         .settingsLanguage: "Language",
         .settingsConnectionFile: "Connection file",
         .settingsDisplay: "Display",

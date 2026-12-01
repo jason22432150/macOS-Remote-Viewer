@@ -8,6 +8,12 @@ struct SettingsView: View {
         let language = settings.language
         Form {
             Section(L10n.string(.settingsMouse, language: language)) {
+                Toggle(L10n.string(.showLocalCursor, language: language),
+                       isOn: $settings.preferences.showLocalCursor)
+                Text(L10n.string(.showLocalCursorHelp, language: language))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
                 Picker(
                     L10n.string(.scrollDirection, language: language),
                     selection: $settings.preferences.scrollWheelDirection

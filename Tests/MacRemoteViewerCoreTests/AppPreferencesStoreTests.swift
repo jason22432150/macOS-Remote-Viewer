@@ -21,6 +21,22 @@ final class AppPreferencesStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testLocalCursorDefaultsOnAndPersistsExplicitChoice() throws {
+        XCTAssertTrue(store.load().showLocalCursor)
+        var preferences = AppPreferences()
+        preferences.showLocalCursor = false
+        try store.save(preferences)
+        XCTAssertFalse(store.load().showLocalCursor)
+        preferences.showLocalCursor = true
+        try store.save(preferences)
+        XCTAssertTrue(store.load().showLocalCursor)
+
+        let legacy = try JSONSerialization.data(withJSONObject: ["language": "en"])
+        defaults.set(legacy, forKey: UserDefaultsPreferencesStore.defaultKey)
+        XCTAssertTrue(store.load().showLocalCursor)
+        XCTAssertEqual(store.load().language, .english)
+    }
+
     func testHorizontalScrollCompatibilityPersistsAndDefaultsOff() throws {
         XCTAssertFalse(store.load().horizontalScrollCompatibility)
         var preferences = AppPreferences()
@@ -128,6 +144,8 @@ final class AppPreferencesStoreTests: XCTestCase {
         let settings = AppSettings(store: store, fileLog: FileLogSink(enabled: true, writer: MemoryFileLogWriter()))
         settings.preferences.language = .english
         XCTAssertEqual(store.load().language, .english)
+        settings.preferences.showLocalCursor = false
+        XCTAssertFalse(store.load().showLocalCursor)
         settings.preferences.mouseWheelSensitivity = 1.5
         settings.preferences.trackpadScrollSensitivity = 0.75
         settings.preferences.sideButton4 = .none

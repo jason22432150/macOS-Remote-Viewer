@@ -17,6 +17,7 @@ struct RemoteSessionView: View {
                 displaySize: controller.displaySize,
                 isActive: isActive,
                 useNativeDisplayPixels: model.settings.preferences.useNativeDisplayPixels,
+                showLocalCursor: model.settings.preferences.showLocalCursor,
                 relativeMouseRequested: controller.relativeMouseRequested,
                 sessionConnected: controller.state == .connected
             )

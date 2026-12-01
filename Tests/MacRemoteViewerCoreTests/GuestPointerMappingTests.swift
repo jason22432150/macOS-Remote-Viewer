@@ -2,6 +2,22 @@ import XCTest
 @testable import MacRemoteViewerCore
 
 final class GuestPointerMappingTests: XCTestCase {
+    func testLocalCursorVisibilityForAbsoluteAndRelativeCapture() {
+        for inside in [false, true] {
+            for relative in [false, true] {
+                XCTAssertFalse(LocalCursorVisibilityPolicy.shouldHide(
+                    showLocalCursor: true, inputEligible: true,
+                    insideDisplay: inside, relativeCaptured: relative))
+                XCTAssertFalse(LocalCursorVisibilityPolicy.shouldHide(
+                    showLocalCursor: false, inputEligible: false,
+                    insideDisplay: inside, relativeCaptured: relative))
+                XCTAssertEqual(LocalCursorVisibilityPolicy.shouldHide(
+                    showLocalCursor: false, inputEligible: true,
+                    insideDisplay: inside, relativeCaptured: relative), inside || relative)
+            }
+        }
+    }
+
     func testMouseEventCarriesIndependentRelativeMotion() {
         let event = MouseEvent(kind: .move, point: CGPoint(x: 1200, y: 800),
                                relativeDelta: CGPoint(x: -4, y: 3))

@@ -45,6 +45,8 @@ public enum ScrollSensitivity: Sendable {
 public struct AppPreferences: Equatable, Sendable, Codable {
     public var scrollWheelDirection: ScrollWheelDirection
     public var horizontalScrollCompatibility: Bool
+    /// Whether to show the macOS cursor over a captured guest display.
+    public var showLocalCursor: Bool
     /// 傳統滑鼠滾輪（line-based）倍率，1 為目前預設。
     public var mouseWheelSensitivity: Double {
         didSet { mouseWheelSensitivity = ScrollSensitivity.clamp(mouseWheelSensitivity) }
@@ -70,6 +72,7 @@ public struct AppPreferences: Equatable, Sendable, Codable {
     public init(
         scrollWheelDirection: ScrollWheelDirection = .natural,
         horizontalScrollCompatibility: Bool = false,
+        showLocalCursor: Bool = true,
         mouseWheelSensitivity: Double = ScrollSensitivity.default,
         trackpadScrollSensitivity: Double = ScrollSensitivity.default,
         language: AppLanguage = .zhHant,
@@ -84,6 +87,7 @@ public struct AppPreferences: Equatable, Sendable, Codable {
     ) {
         self.scrollWheelDirection = scrollWheelDirection
         self.horizontalScrollCompatibility = horizontalScrollCompatibility
+        self.showLocalCursor = showLocalCursor
         self.mouseWheelSensitivity = ScrollSensitivity.clamp(mouseWheelSensitivity)
         self.trackpadScrollSensitivity = ScrollSensitivity.clamp(trackpadScrollSensitivity)
         self.language = language
@@ -105,6 +109,7 @@ public struct AppPreferences: Equatable, Sendable, Codable {
             forKey: .scrollWheelDirection
         ) ?? fallback.scrollWheelDirection
         horizontalScrollCompatibility = try container.decodeIfPresent(Bool.self, forKey: .horizontalScrollCompatibility) ?? fallback.horizontalScrollCompatibility
+        showLocalCursor = try container.decodeIfPresent(Bool.self, forKey: .showLocalCursor) ?? fallback.showLocalCursor
         mouseWheelSensitivity = ScrollSensitivity.clamp(
             try container.decodeIfPresent(Double.self, forKey: .mouseWheelSensitivity)
                 ?? fallback.mouseWheelSensitivity

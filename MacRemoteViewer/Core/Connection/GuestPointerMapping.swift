@@ -91,6 +91,14 @@ public struct GuestPointerMapping: Equatable, Sendable {
     }
 }
 
+/// The local cursor preference never changes guest cursor rendering or mouse events.
+public enum LocalCursorVisibilityPolicy {
+    public static func shouldHide(showLocalCursor: Bool, inputEligible: Bool,
+                                  insideDisplay: Bool, relativeCaptured: Bool) -> Bool {
+        !showLocalCursor && inputEligible && (insideDisplay || relativeCaptured)
+    }
+}
+
 /// 把本機滾輪位移轉成要送給 guest 的方向與幅度。
 /// 與 `GuestPointerMapping` 同檔，讓 `InputRouter` 在 Xcode batch compile 下仍看得到此型別。
 public enum ScrollWheelMapping {

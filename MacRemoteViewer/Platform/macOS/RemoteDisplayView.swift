@@ -19,6 +19,7 @@ struct RemoteDisplayView: NSViewRepresentable {
     var displaySize: RemoteFrame?
     var isActive: Bool = true
     var useNativeDisplayPixels = false
+    var showLocalCursor = true
     var relativeMouseRequested = false
     var sessionConnected = false
 
@@ -27,6 +28,7 @@ struct RemoteDisplayView: NSViewRepresentable {
         view.controller = controller
         view.router = router
         view.setNativeDisplayPixels(useNativeDisplayPixels)
+        view.setShowLocalCursor(showLocalCursor)
         view.setActive(isActive)
         view.setupMetal()
         view.setupTracking()
@@ -47,6 +49,7 @@ struct RemoteDisplayView: NSViewRepresentable {
                                         hasDisplay: displaySize != nil)
         nsView.attachRendererIfNeeded()
         nsView.updateViewport()
+        nsView.setShowLocalCursor(showLocalCursor)
         // 不可在 layout／updateNSView 同步寫入 @Observable，否則 AppKit display cycle 會 SIGTRAP。
         _ = displaySize
     }
@@ -64,6 +67,7 @@ final class RemoteCanvasView: MTKView {
     private var permanentlyRemoved = false
     private var mapping: GuestPointerMapping?
     private var useNativeDisplayPixels = false
+    private var prefersLocalCursorVisible = true
     /// `NSCursor.hide` / `unhide` 是計數式 API，必須成對呼叫。
     private var isLocalCursorHidden = false
     private static weak var captureOwner: RemoteCanvasView?
@@ -93,6 +97,11 @@ final class RemoteCanvasView: MTKView {
                 window?.makeFirstResponder(nil)
             }
         }
+    }
+
+    func setShowLocalCursor(_ visible: Bool) {
+        prefersLocalCursorVisible = visible
+        refreshLocalCursorVisibility()
     }
 
     func setNativeDisplayPixels(_ enabled: Bool) {
@@ -197,7 +206,7 @@ final class RemoteCanvasView: MTKView {
               frame.height > 0,
               drawableSize.width > 0,
               drawableSize.height > 0
-        else { mapping = nil; return }
+        else { mapping = nil; showLocalCursor(); return }
         let next = GuestPointerMapping.aspectFit(
             displaySize: CGSize(width: frame.width, height: frame.height),
             drawableSize: drawableSize
@@ -206,6 +215,7 @@ final class RemoteCanvasView: MTKView {
         mapping = next
         renderer.viewportScale = next.viewportScale
         renderer.viewportOrigin = next.viewportOrigin
+        refreshLocalCursorVisibility()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -236,6 +246,7 @@ final class RemoteCanvasView: MTKView {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         endRelativeCapture()
+        showLocalCursor()
         if let window {
             NotificationCenter.default.removeObserver(
                 self,
@@ -357,12 +368,13 @@ final class RemoteCanvasView: MTKView {
     override func resignFirstResponder() -> Bool {
         endRelativeCapture()
         releaseKeys()
+        showLocalCursor()
         return super.resignFirstResponder()
     }
 
     private func handleMouse(_ event: NSEvent) {
         guard isActive, let controller, let router, router.captured,
-              controller.state == .connected else { return }
+              controller.state == .connected else { showLocalCursor(); return }
         if isRelativeCaptured && !controller.usesServerMouseMode {
             endRelativeCapture()
             releaseKeys()
@@ -377,8 +389,7 @@ final class RemoteCanvasView: MTKView {
         if let mapping {
             let location = convert(event.locationInWindow, from: nil)
             let insideDisplay = isRelativeCaptured || mapping.contains(viewPoint: location, bounds: bounds)
-            // 只有滑鼠在遠端畫面內才隱藏本機游標；黑邊維持可見。
-            updateLocalCursor(hidden: router.captured && insideDisplay)
+            updateLocalCursorVisibility(insideDisplay: insideDisplay)
             if let mouse = router.mouseEvent(from: event, in: self, mapping: mapping, relativeCaptured: isRelativeCaptured) {
                 controller.sendMouse(mouse)
             }
@@ -438,7 +449,7 @@ final class RemoteCanvasView: MTKView {
         Self.captureOwner = self
         priorMouseMovedEvents = window.acceptsMouseMovedEvents
         window.acceptsMouseMovedEvents = true
-        updateLocalCursor(hidden: true)
+        updateLocalCursorVisibility(insideDisplay: true)
         captureWatchdog = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
@@ -468,6 +479,30 @@ final class RemoteCanvasView: MTKView {
         window?.acceptsMouseMovedEvents = priorMouseMovedEvents
         releaseKeys()
         showLocalCursor()
+    }
+
+    /// Re-evaluate immediately on a preference change or a new viewport,
+    /// without sending a synthetic mouse event or changing capture state.
+    private func refreshLocalCursorVisibility() {
+        guard let window, let mapping else { showLocalCursor(); return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let insideDisplay = bounds.contains(point) && mapping.contains(viewPoint: point, bounds: bounds)
+        updateLocalCursorVisibility(insideDisplay: insideDisplay)
+    }
+
+    private func updateLocalCursorVisibility(insideDisplay: Bool) {
+        let inputEligible = !permanentlyRemoved && isActive && NSApp.isActive
+            && window?.isKeyWindow == true && window?.firstResponder === self
+            && router?.captured == true && controller?.state == .connected
+            && controller?.displaySize != nil && mapping != nil
+        // An accepted server mode still requires a real click before capture.
+        let awaitingRelativeCapture = controller?.relativeMouseRequested == true
+            && controller?.usesServerMouseMode == true && !isRelativeCaptured
+        updateLocalCursor(hidden: LocalCursorVisibilityPolicy.shouldHide(
+            showLocalCursor: prefersLocalCursorVisible,
+            inputEligible: inputEligible && !awaitingRelativeCapture,
+            insideDisplay: insideDisplay,
+            relativeCaptured: isRelativeCaptured))
     }
 
     private func updateLocalCursor(hidden: Bool) {
