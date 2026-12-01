@@ -29,8 +29,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Install native build prerequisites
         run: brew install pkgconf spice-gtk glib gstreamer meson ninja gettext gobject-introspection vala
       - name: Execute complete personal build from committed snapshot
@@ -54,8 +52,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Personal build script syntax
         run: bash -n BuildSupport/build-personal.sh
       - name: Swift toolchain
@@ -141,8 +137,6 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Install locked spice-gtk keg and candidate build tools
         run: brew install spice-gtk pkgconf meson ninja gettext gobject-introspection vala
       - name: Verify upstream archive and capture receive path evidence
@@ -183,8 +177,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Xcode and host architecture
         run: |
           xcodebuild -version
@@ -283,8 +275,6 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ (github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]')) && '7ad73baff153baf52376393f11c7b29cf6361245' || github.sha }}
       - name: Download baseline preview
         uses: actions/download-artifact@v4
         with:
@@ -389,7 +379,7 @@ jobs:
         run: |
           python3 BuildSupport/pruned-distribution-inventory.py --runtime "$RUNNER_TEMP/spice-candidate-runtime" --output "$RUNNER_TEMP/spice-candidate-runtime/pruned-distribution-inventory.json"
       - name: Upload exact verified alpha DMG and bound evidence
-        if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]') }}
+        if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha2-dmg]') }}
         uses: actions/upload-artifact@v4
         with:
           name: alpha-pruned-package
@@ -443,36 +433,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  consolidate-branches:
-    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - name: Verify both branch histories are preserved then delete redundant branches
-        shell: bash
-        run: |
-          set -euo pipefail
-          main="$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)"
-          test "$main" = "$GITHUB_SHA"
-          for item in 'fix/stability-security-audit:df0652e5079f16c53abdfe51c4bcd14b62d2b4e8' 'release/source-alpha.1:f2ef3b4e9babdef38e5966b56b1ae143b00979c3'; do
-            branch="${item%:*}"
-            expected="${item##*:}"
-            actual="$(gh api "repos/$GH_REPO/git/ref/heads/$branch" --jq .object.sha)"
-            test "$actual" = "$expected"
-            gh api "repos/$GH_REPO/compare/$expected...$main" | jq -e '.status == "ahead" or .status == "identical"' >/dev/null
-          done
-          test "$(gh api "repos/$GH_REPO/pulls?state=open&per_page=1" --jq length)" = 0
-          gh api --method DELETE "repos/$GH_REPO/git/refs/heads/fix/stability-security-audit"
-          gh api --method DELETE "repos/$GH_REPO/git/refs/heads/release/source-alpha.1"
-          gh api "repos/$GH_REPO/branches?per_page=100" | jq -e 'map(.name) == ["main"]'
-
-  publish-alpha-dmg:
-    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha-dmg]') }}
+  publish-alpha2-dmg:
+    if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-alpha2-dmg]') }}
     needs: [core, app, spice-source-audit, spice-candidate-runtime]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -481,8 +443,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: v0.1.0-alpha.1
-      SOURCE_SHA: 7ad73baff153baf52376393f11c7b29cf6361245
+      TAG: v0.1.0-alpha.2
+      EVIDENCE_TAG: v0.1.0-alpha.2-source-evidence
+      SOURCE_SHA: ${{ github.sha }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -552,7 +515,7 @@ jobs:
               path = one(root, pattern)
               require(digest(path) == review["inherited_parent_evidence_sha256"][key], "source evidence mismatch: " + key)
               shutil.copy2(path, out / path.name)
-          stem = "MacRemoteViewer-0.1.0-alpha.1-arm64"
+          stem = "MacRemoteViewer-0.1.0-alpha.2-arm64"
           shutil.copy2(image, out / (stem + ".dmg"))
           shutil.copy2(bom, out / (stem + ".bom.json"))
           shutil.copy2(inv, out / inv.name)
@@ -563,21 +526,41 @@ jobs:
           (out / "SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(out.iterdir())))
           PY
           (cd release-assets && sha256sum -c SHA256SUMS.txt)
-      - name: Attach experimental alpha assets to existing prerelease
+      - name: Publish separate source evidence and DMG-only prerelease
         shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
-          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e '.prerelease == true and .draft == false and (.assets | length) == 0' >/dev/null
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          首個 Alpha 預發布版，Apple Silicon ARM64。
-          
-          - 下載 MacRemoteViewer-0.1.0-alpha.1-arm64.dmg；這是經 CI 驗證的精簡實驗候選安裝檔，內部仍保留 test-only 警示。
-          - 專案原創程式碼 GPL-3.0-only，第三方保留各自授權。附上同一建置的原始碼、Formula、Patch、授權候選與 SBOM 證據；完整對應原始碼及第三方散布審查尚未證實完成，請勿視為授權合規認證。
-          - Ad-hoc 簽章，未經 Apple 公證；真實 PVE／Debian 驗收尚未完成。
-          - 修正滑鼠釋放說明、文字重疊、雙擊 .vv 切到前景及 Command 卡鍵。
-          - 下載後可用 SHA256SUMS.txt 核對檔案。原始碼 Tag 與建置一致。
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$SOURCE_SHA"
+          DMG="MacRemoteViewer-0.1.0-alpha.2-arm64.dmg"
+          DMG_SHA="$(sha256sum "release-assets/$DMG" | cut -d' ' -f1)"
+          EVIDENCE="MacRemoteViewer-0.1.0-alpha.2-source-evidence.zip"
+          (cd release-assets && zip -0 "../$EVIDENCE" $(find . -maxdepth 1 -type f ! -name '*.dmg' -printf '%f\n' | sort))
+          EVIDENCE_SHA="$(sha256sum "$EVIDENCE" | cut -d' ' -f1)"
+          cat > "$RUNNER_TEMP/evidence.md" <<'NOTES'
+          此為 v0.1.0-alpha.2 的第三方原始碼、Formula、Patch、授權候選、SBOM 及建置證據。
+          完整對應原始碼及散布授權審查尚未證實完成，並非合規認證。
           NOTES
-          gh release upload "$TAG" release-assets/*
-          gh release edit "$TAG" --title "Mac Remote Viewer v0.1.0-alpha.1" --notes-file "$RUNNER_TEMP/notes.md" --prerelease
-          gh release view "$TAG" --json assets,isPrerelease,url | jq -e '.isPrerelease and ([.assets[].name] | index("MacRemoteViewer-0.1.0-alpha.1-arm64.dmg") != null)'
+          # Create new tags only at the exact successfully built current commit.
+          # Do not move or overwrite any historical release or source tag.
+          if ! gh release view "$EVIDENCE_TAG" --json tagName >/dev/null 2>&1; then
+            gh release create "$EVIDENCE_TAG" "$EVIDENCE" --target "$SOURCE_SHA" --prerelease --latest=false --title "v0.1.0-alpha.2 — Source and license evidence" --notes-file "$RUNNER_TEMP/evidence.md"
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$EVIDENCE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$GH_REPO/releases/tags/$EVIDENCE_TAG" | jq -e --arg n "$EVIDENCE" --arg d "sha256:$EVIDENCE_SHA" '.draft == false and .prerelease == true and (.assets | length) == 1 and .assets[0].name == $n and .assets[0].digest == $d and .assets[0].state == "uploaded"' >/dev/null
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          Apple Silicon ARM64 Alpha 預發布版。
+
+          新增「設定 → 滑鼠 → 顯示本機游標」，預設開啟，可即時切換並保存設定。
+          下載下方唯一的 DMG 安裝檔即可。
+          SHA-256: $DMG_SHA
+
+          未經 Apple 公證；真實滑鼠及 PVE 驗收尚未完成，保留實驗版警示。
+          原創程式碼 GPL-3.0-only；第三方維持各自授權。
+          [第三方來源及授權候選、建置證據](https://github.com/$GH_REPO/releases/tag/$EVIDENCE_TAG)；完整對應原始碼及散布審查尚未證實完成。
+          NOTES
+          if ! gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            gh release create "$TAG" "release-assets/$DMG" --target "$SOURCE_SHA" --prerelease --latest=false --title "Mac Remote Viewer v0.1.0-alpha.2" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e --arg n "$DMG" --arg d "sha256:$DMG_SHA" '.draft == false and .prerelease == true and (.assets | length) == 1 and .assets[0].name == $n and .assets[0].digest == $d and .assets[0].state == "uploaded"'
