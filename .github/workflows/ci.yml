@@ -402,6 +402,16 @@ jobs:
             ${{ runner.temp }}/spice-candidate-runtime/pruned-distribution-inventory.json
           if-no-files-found: error
           retention-days: 14
+      - name: Upload verified pruned DMG for physical cursor testing
+        if: ${{ github.repository == 'jason22432150/macOS-Remote-Viewer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[test-dmg]') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacRemoteViewer-arm64-pruned-test
+          path: |
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.dmg
+            ${{ runner.temp }}/spice-candidate-runtime/pruned-dmg/package/*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload candidate runtime staging evidence
         if: always()
         uses: actions/upload-artifact@v4
