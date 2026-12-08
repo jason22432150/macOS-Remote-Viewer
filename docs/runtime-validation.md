@@ -751,3 +751,8 @@ User requested a global local-cursor toggle defaulting to visible. Add persisted
 
 
 Cursor change CI #46574656622: 202/202 Swift tests passed including preference persistence/migration and visibility policy; app, source audit and pruned runtime all green. Real mouse/capture validation remains pending. Add explicit [test-dmg] CI opt-in to make the already-tested pruned image and checksum downloadable as a short-lived Actions artifact, only after the runtime tests succeed. No new workflow, no change to alpha.1 release, no claim of complete license review, no new App changes. Existing experimental package warnings remain.
+
+
+## Issue #1: primary surface geometry notification (C-T01-R01)
+
+Real guest observations: GNOME/Wayland current 1920×1094 at scale 1; earlier viewer 1920×1152, 58-row discrepancy. After guest reboot, viewer status stuck at 64×64 and image visibly magnified/cropped. Pinned CocoaSpice updates visibleArea in its primary-create handler but CSConnection previously only forwarded geometry on notify::monitors. Add a worker-side after-handler for display-primary-create to notify an already-announced display with its valid effective size; retain monitor callbacks, reset announcement on monitor removal, disconnect added handler on channel teardown. Existing adapter FIFO and connection identity checks remain. No heuristic black-pixel cropping or guest settings change. Extend overlay transformation assertions; existing resize and lifecycle CI gates remain required. A dedicated boot-transition runtime regression and real PVE validation are still needed; not proof that this also fixes the earlier 58-row band. No release or merge.
