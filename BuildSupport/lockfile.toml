@@ -28,7 +28,7 @@ note = "原型以 overlay 相容：CSMain 使用 g_main_context_default()，gst_
 [glib]
 source = "homebrew"
 formula = "glib"
-version = "2.90.1"
+version = "2.90.2"
 
 [gstreamer]
 source = "homebrew"
