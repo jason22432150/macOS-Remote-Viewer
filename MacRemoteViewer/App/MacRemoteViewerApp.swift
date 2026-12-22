@@ -97,6 +97,7 @@ private final class MainWorkspaceWindowMarkerView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window else { return }
+        AppWindowPresenter.recordWorkspace(window)
         Task { @MainActor [weak self, weak window] in
             guard let self, let window, self.window === window else { return }
             self.attached?(window)
@@ -2331,15 +2332,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                          styleMask:[.titled,.closable],backing:.buffered,defer:false)
                 auxiliary.isReleasedWhenClosed = false
                 auxiliary.makeKeyAndOrderFront(nil)
+                try await requireState("auxiliary-before-minimize") { auxiliary.isVisible }
                 main.miniaturize(nil)
                 try await requireState("minimize") { main.isMiniaturized }
                 let outcome = AppWindowPresenter.present(application:NSApp,keeping:main)
-                guard outcome.keptWindow === main, auxiliary.isVisible,
-                      NSApp.windows.filter(AppWindowPresenter.isWorkspaceWindow).count == 1 else {
-                    print("MRV_WINDOW_PROBE_FAILED step=window-identity")
+                guard outcome.keptWindow === main else {
+                    print("MRV_WINDOW_PROBE_FAILED step=retained-window candidateCount=\(outcome.windowCount) action=\(outcome.action)")
                     throw SessionError.engineUnavailable
                 }
                 try await requireState("restore-minimized") { main.isVisible && !main.isMiniaturized }
+                try await requireState("auxiliary-preserved") { auxiliary.isVisible }
+                try await requireState("unique-workspace") {
+                    AppWindowPresenter.listedWindows(NSApp).filter(AppWindowPresenter.isWorkspaceWindow).count == 1
+                }
                 auxiliary.close()
                 // Activation is asynchronous. Hiding immediately after a restore
                 // races its pending foreground request, hiding and revealing in one turn.
@@ -2477,7 +2482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     private func presentAndRememberMainWindow() -> Bool {
         if documentPending, !requestedScene,
-           !NSApp.windows.contains(where: AppWindowPresenter.isWorkspaceWindow),
+           !AppWindowPresenter.listedWindows(NSApp).contains(where: AppWindowPresenter.isWorkspaceWindow),
            let openWorkspace {
             requestedScene = true
             openWorkspace()
@@ -2511,12 +2516,32 @@ struct WindowPresentationOutcome {
 /// 把主視窗叫到前景。雙擊 `.vv` 時 Finder 仍可能保持 active。
 @MainActor
 enum AppWindowPresenter {
+    // SwiftUI/AppKit can temporarily detach the content tree during miniaturization.
+    // Only the marker in the actual main scene is allowed to register a window.
+    // A weak table does not extend a closed window's or its renderer's lifetime.
+    private static let workspaces = NSHashTable<NSWindow>.weakObjects()
+    static func recordWorkspace(_ window: NSWindow) {
+        guard !(window is NSPanel), window.styleMask.contains(.titled), window.canBecomeMain else { return }
+        workspaces.add(window)
+    }
+
+    static func listedWindows(_ application: NSApplication) -> [NSWindow] {
+        var windows = application.windows
+        // A minimized workspace can be owned by the Dock and absent from the
+        // application's ordered snapshot. Never resurrect a closed window.
+        for window in workspaces.allObjects where window.isMiniaturized &&
+            !windows.contains(where: { $0 === window }) {
+            windows.append(window)
+        }
+        return windows
+    }
+
     @discardableResult
     static func present(
         application: NSApplication,
         keeping keptWindow: NSWindow?
     ) -> WindowPresentationOutcome {
-        let windows = application.windows
+        let windows = listedWindows(application)
         let candidates = windows.map(candidate(from:))
         let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         let action = WindowPresentationPolicy.action(for: candidates, rememberedIndex: rememberedIndex)
@@ -2543,7 +2568,7 @@ enum AppWindowPresenter {
         application: NSApplication,
         keeping keptWindow: NSWindow?
     ) -> WindowPresentationOutcome {
-        let windows = application.windows
+        let windows = listedWindows(application)
         let candidates = windows.map(candidate(from:))
         let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         return closeExtraMainWindows(
@@ -2591,6 +2616,7 @@ enum AppWindowPresenter {
     }
 
     static func isWorkspaceWindow(_ window: NSWindow) -> Bool {
+        if workspaces.contains(window) { return true }
         func containsMarker(_ view: NSView) -> Bool {
             view is MainWorkspaceWindowMarkerView || view.subviews.contains(where: containsMarker)
         }
@@ -2599,7 +2625,7 @@ enum AppWindowPresenter {
 
     private static func candidate(from window: NSWindow) -> WindowPresentationCandidate {
         WindowPresentationCandidate(
-            canBecomeMain: window.canBecomeMain && isWorkspaceWindow(window),
+            canBecomeMain: isWorkspaceWindow(window) && (window.canBecomeMain || window.isMiniaturized),
             isVisible: window.isVisible,
             isMiniaturized: window.isMiniaturized,
             isPanel: window is NSPanel
