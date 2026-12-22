@@ -2325,7 +2325,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 // Test AppKit ordering independently of the unscriptable physical Finder/Dock.
-                guard let main = NSApp.windows.first(where:AppWindowPresenter.isWorkspaceWindow) else {
+                guard let main = NSApp.windows.first(where: {
+                    AppWindowPresenter.isWorkspaceWindow($0) && $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized
+                }) else {
                     throw SessionError.engineUnavailable
                 }
                 let auxiliary = NSWindow(contentRect:NSRect(x:0,y:0,width:280,height:150),
@@ -2337,7 +2339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try await requireState("minimize") { main.isMiniaturized }
                 let outcome = AppWindowPresenter.present(application:NSApp,keeping:main)
                 guard outcome.keptWindow === main else {
-                    print("MRV_WINDOW_PROBE_FAILED step=retained-window candidateCount=\(outcome.windowCount) action=\(outcome.action)")
+                    print("MRV_WINDOW_PROBE_FAILED step=retained-window candidateCount=\(outcome.windowCount) action=\(outcome.action) listed=\(AppWindowPresenter.listedWindows(NSApp).contains { $0 === main }) marked=\(AppWindowPresenter.isWorkspaceWindow(main)) mini=\(main.isMiniaturized) panel=\(main is NSPanel)")
                     throw SessionError.engineUnavailable
                 }
                 try await requireState("restore-minimized") { main.isVisible && !main.isMiniaturized }
@@ -2537,7 +2539,9 @@ enum AppWindowPresenter {
     private static let registry = WorkspaceRegistry()
     private static var workspaces: NSHashTable<NSWindow> { registry.windows }
     static func recordWorkspace(_ window: NSWindow) {
-        guard !(window is NSPanel), window.styleMask.contains(.titled), window.canBecomeMain else { return }
+        // A marker attaches before SwiftUI necessarily finishes setting the window style.
+        // canBecomeMain and visibility are presentation state, not workspace identity.
+        guard !(window is NSPanel) else { return }
         workspaces.add(window)
     }
 
@@ -2640,17 +2644,19 @@ enum AppWindowPresenter {
         func containsMarker(_ view: NSView) -> Bool {
             view is MainWorkspaceWindowMarkerView || view.subviews.contains(where: containsMarker)
         }
-        return window.contentView.map { containsMarker($0) } ?? false
+        guard !(window is NSPanel), window.contentView.map({ containsMarker($0) }) == true else { return false }
+        recordWorkspace(window)
+        return true
     }
 
     private static func candidate(from window: NSWindow) -> WindowPresentationCandidate {
-        WindowPresentationCandidate(
-            canBecomeMain: workspaces.contains(window) || (isWorkspaceWindow(window) && window.canBecomeMain),
+        let workspace = isWorkspaceWindow(window)
+        return WindowPresentationCandidate(
+            canBecomeMain: workspace,
             isVisible: window.isVisible,
             isMiniaturized: window.isMiniaturized,
-            isPanel: window is NSPanel
-                || window.styleMask.contains(.utilityWindow)
-                || window.styleMask.contains(.nonactivatingPanel)
+            isPanel: window is NSPanel || (!workspace && (window.styleMask.contains(.utilityWindow)
+                || window.styleMask.contains(.nonactivatingPanel)))
         )
     }
 
