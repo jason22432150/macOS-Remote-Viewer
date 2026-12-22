@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BC7C22D15066E15B00C72009 /* MCPSetupGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */; };
+		BC7C22D15066E15B00C72008 /* MCPSetupGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */; };
 		BC7C22D15066E15B00C72006 /* MCPActionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */; };
 		BC7C22D15066E15B00C72005 /* MCPActionSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71005 /* MCPActionSocket.swift */; };
 		BC7C22D15066E15B00C72004 /* MCPActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71004 /* MCPActions.swift */; };
@@ -53,6 +55,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MCPSetupGuideView.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPSetupGuide.swift"; sourceTree = "<group>"; };
 		BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MCPActionCoordinator.swift"; sourceTree = "<group>"; };
 		BC7C22D15066E15B00C71005 /* MCPActionSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPActionSocket.swift"; sourceTree = "<group>"; };
 		BC7C22D15066E15B00C71004 /* MCPActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPActions.swift"; sourceTree = "<group>"; };
@@ -129,6 +133,8 @@
 			children = (
 				B00000000000F1F138DE9708 /* MacRemoteViewerApp.swift */,
 				B0000000000038BF4126487E /* AppModel.swift */,
+				BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */,
+				BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */,
 				BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */,
 				BC7C22D15066E15B00C71005 /* MCPActionSocket.swift */,
 				BC7C22D15066E15B00C71004 /* MCPActions.swift */,
@@ -263,6 +269,8 @@
 			files = (
 				B00000000000D27586F53609 /* MacRemoteViewerApp.swift in Sources */,
 				B000000000003F807EA82E17 /* AppModel.swift in Sources */,
+				BC7C22D15066E15B00C72009 /* MCPSetupGuideView.swift in Sources */,
+				BC7C22D15066E15B00C72008 /* MCPSetupGuide.swift in Sources */,
 				BC7C22D15066E15B00C72006 /* MCPActionCoordinator.swift in Sources */,
 				BC7C22D15066E15B00C72005 /* MCPActionSocket.swift in Sources */,
 				BC7C22D15066E15B00C72004 /* MCPActions.swift in Sources */,

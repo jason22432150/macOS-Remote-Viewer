@@ -206,8 +206,15 @@ jobs:
 
       - name: Package verified Release app
         run: python3 BuildSupport/package-portable.py --app "$RUNNER_TEMP/mrv-release/Build/Products/Release/Mac Remote Viewer.app"
-      - name: Exercise packaged MCP stdio entrypoint
-        run: python3 BuildSupport/test-mcp-entrypoint.py --appkit-confirmation --binary "dist/work/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer"
+      - name: Exercise packaged MCP stdio and Settings guide
+        run: python3 BuildSupport/test-mcp-entrypoint.py --appkit-confirmation --guide-preview "$RUNNER_TEMP/mrv-mcp-guide" --binary "dist/work/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer"
+      - name: Upload synthetic MCP Settings screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacRemoteViewer-mcp-setup-preview
+          path: ${{ runner.temp }}/mrv-mcp-guide/
+          if-no-files-found: error
+          retention-days: 14
       - name: Validate CycloneDX schema and signed bundle inventory
         run: |
           python3 -m venv "$RUNNER_TEMP/sbom-venv"

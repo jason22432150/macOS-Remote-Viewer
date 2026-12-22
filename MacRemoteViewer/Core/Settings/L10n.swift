@@ -52,6 +52,17 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case localMCPDiagnostics
     case localMCPDiagnosticsHelp
     case localMCPDiagnosticsUnavailable
+    case mcpGuideTitle
+    case mcpGuideIntro
+    case mcpGuideClient
+    case mcpGuideCodexSteps
+    case mcpGuideCursorSteps
+    case mcpGuideClaudeSteps
+    case mcpGuidePrivacy
+    case mcpGuideCopy
+    case mcpGuideCopied
+    case mcpGuideFull
+    case mcpGuideOfficial
     case mcpOperations
     case mcpOperationsHelp
     case mcpApproveTitle
@@ -214,6 +225,17 @@ public enum L10n {
         .settingsConnectionFile: "連線檔",
         .settingsDisplay: "畫面",
         .settingsDiagnostics: "診斷",
+        .mcpGuideTitle: "MCP 安裝教學",
+        .mcpGuideIntro: "先在上方開啟「本機 MCP 診斷」。請用同一台 Mac、同一使用者的本機 AI 客戶端。唯讀診斷不需要操作權限。",
+        .mcpGuideClient: "AI 客戶端",
+        .mcpGuideCodexSteps: "CLI 與 TOML 擇一。設定後重開本機 Codex，用 codex mcp list 確認登記，再呼叫 get_app_info 和 list_sessions。",
+        .mcpGuideCursorSteps: "將 JSON 合併到本機全域或專案設定，保留其他伺服器。重新載入本機 Cursor，再呼叫 get_app_info 和 list_sessions。",
+        .mcpGuideClaudeSteps: "Claude Code：在本機專案執行指令，重開後用 /mcp。Claude Desktop：合併 JSON，完整退出再開。接著呼叫 get_app_info 和 list_sessions。",
+        .mcpGuidePrivacy: "這裡不會改寫設定。複製會更新本機剪貼簿；若正在共享剪貼簿，遠端也可能收到。AI 客戶端可能將診斷結果傳給模型服務。",
+        .mcpGuideCopy: "複製",
+        .mcpGuideCopied: "已複製",
+        .mcpGuideFull: "完整教學",
+        .mcpGuideOfficial: "%@ 官方文件",
         .mcpOperations: "允許 MCP 操作",
         .mcpOperationsHelp: "只對本次 App 執行有效。只允許目前前景分頁；變更解析度、中斷與重連要在此 App 逐次確認。",
         .mcpApproveTitle: "允許這項 MCP 操作？",
@@ -342,6 +364,17 @@ public enum L10n {
         .settingsConnectionFile: "Connection file",
         .settingsDisplay: "Display",
         .settingsDiagnostics: "Diagnostics",
+        .mcpGuideTitle: "MCP Setup Guide",
+        .mcpGuideIntro: "Enable Local MCP Diagnostics above. Use your local AI client on the same Mac as the same user. Read-only diagnostics do not need operation permissions.",
+        .mcpGuideClient: "AI Client",
+        .mcpGuideCodexSteps: "Choose CLI or TOML. Restart local Codex, run codex mcp list to confirm registration, then call get_app_info and list_sessions.",
+        .mcpGuideCursorSteps: "Merge the JSON into local global or project config without replacing other servers. Reload the local Cursor window, then call get_app_info and list_sessions.",
+        .mcpGuideClaudeSteps: "Claude Code: run the command in your local project, restart and check /mcp. Claude Desktop: merge the JSON and fully quit and reopen. Then call get_app_info and list_sessions.",
+        .mcpGuidePrivacy: "Copy does not edit settings. It updates the Mac clipboard, which may be shared with a connected guest. Your AI client may send diagnostic results to its model provider.",
+        .mcpGuideCopy: "Copy",
+        .mcpGuideCopied: "Copied",
+        .mcpGuideFull: "Full guide",
+        .mcpGuideOfficial: "%@ docs",
         .mcpOperations: "Allow MCP Operations",
         .mcpOperationsHelp: "Applies only until this App quits. Only the current foreground tab is eligible. Resize changes, disconnect and reconnect each require confirmation in this App.",
         .mcpApproveTitle: "Allow this MCP operation?",

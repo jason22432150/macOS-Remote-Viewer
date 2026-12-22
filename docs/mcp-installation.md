@@ -28,6 +28,8 @@ MCP 讓同一台 Mac 的 AI 客戶端查看工作階段、解析度、Agent 與�
 
 ## 3. 選一個本機 AI 客戶端設定
 
+也可以直接在新版 App 的 **設定 → 診斷 → MCP 安裝教學** 選 Codex、Cursor 或 Claude。按「複製」可取得包含目前 App 實際路徑的範例。不會替你修改客戶端設定。
+
 所有方式都直接執行 App 裡的可執行檔，傳入單一參數 `--mcp`。不用 API Key、網址或 `open -a`。請在 **同一台 Mac、同一個 macOS 使用者**的本機客戶端執行，不要在 SSH 遠端、容器、雲端 Agent 或另一台電腦套用此路徑。
 
 ### Codex CLI 或本機 Codex

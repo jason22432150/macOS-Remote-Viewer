@@ -177,6 +177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runStartupSmokeTest()
         } else if arguments.contains("--mcp-confirmation-probe") {
             runMCPConfirmationProbe()
+        } else if arguments.contains("--mcp-setup-guide-probe") {
+            runMCPSetupGuideProbe()
         } else if arguments.contains("--scanout-runtime-probe") || arguments.contains("--scanout-drawable-probe") {
             runScanoutRuntimeProbe(presentDrawable: arguments.contains("--scanout-drawable-probe"))
         } else if let index = arguments.firstIndex(of: "--loopback-tls-probe") {
@@ -2194,6 +2196,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard alert.window.sheetParent === window else { Darwin.exit(1) }
             window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
             try? await Task.sleep(for: .seconds(3))
+            Darwin.exit(1)
+        }
+    }
+
+    private func runMCPSetupGuideProbe() {
+        do {
+            guard let path = Bundle.main.executableURL?.path,
+                  MCPSetupGuideView(language: .zhHant).guide.executablePath == path else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            let directory = try MCPSetupGuidePreview.capture()
+            removePortableRegistry()
+            print("MRV_MCP_SETUP_GUIDE_PREVIEWS=\(directory.path)")
+            print("MRV_MCP_SETUP_GUIDE_OK")
+            fflush(nil)
+            Darwin.exit(0)
+        } catch {
+            removePortableRegistry()
+            print("MRV_MCP_SETUP_GUIDE_FAILED")
+            fflush(nil)
             Darwin.exit(1)
         }
     }

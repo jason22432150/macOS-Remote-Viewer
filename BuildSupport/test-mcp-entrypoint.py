@@ -3,12 +3,15 @@
 import argparse
 import json
 import os
+import shutil
+import tempfile
 import subprocess
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--appkit-confirmation", action="store_true")
+parser.add_argument("--guide-preview", type=Path)
 args = parser.parse_args()
 binary = str(args.binary.resolve(strict=True))
 
@@ -50,3 +53,22 @@ if args.appkit_confirmation:
                             capture_output=True, timeout=12, check=True)
     assert "MRV_MCP_APPKIT_CONFIRMATION_OK" in result.stdout
     print("MRV_MCP_APPKIT_CONFIRMATION_OK")
+if args.guide_preview is not None:
+    env = dict(os.environ, MRV_ENABLE_INTEGRATION_PROBES="1")
+    result = subprocess.run([binary, "--mcp-setup-guide-probe"], encoding="utf-8", env=env,
+                            capture_output=True, timeout=25)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "MRV_MCP_SETUP_GUIDE_OK" in result.stdout
+    key = "MRV_MCP_SETUP_GUIDE_PREVIEWS="
+    folder = Path(next(line[len(key):] for line in result.stdout.splitlines() if line.startswith(key))).resolve()
+    assert folder.parent == Path(tempfile.gettempdir()).resolve()
+    assert folder.name.startswith("mrv-mcp-guide-")
+    try:
+        args.guide_preview.mkdir(parents=True, exist_ok=True)
+        for name in ["codex-zh-Hant.png", "cursor-zh-Hant.png", "claude-zh-Hant.png", "codex-en.png"]:
+            data = (folder / name).read_bytes()
+            assert data.startswith(bytes.fromhex("89504e470d0a1a0a")) and len(data) > 4000, name
+            (args.guide_preview / name).write_bytes(data)
+    finally:
+        shutil.rmtree(folder)
+    print("MRV_MCP_SETUP_GUIDE_OK")

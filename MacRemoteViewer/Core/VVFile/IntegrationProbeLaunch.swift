@@ -13,6 +13,7 @@ public enum IntegrationProbeLaunch: Equatable, Sendable {
     private static let modes: [String: Int] = [
         "--startup-smoke-test": 0,
         "--mcp-confirmation-probe": 0,
+        "--mcp-setup-guide-probe": 0,
         "--loopback-tls-probe": 1,
         "--loopback-spice-auth-probe": 1,
         "--loopback-spice-display-probe": 1,

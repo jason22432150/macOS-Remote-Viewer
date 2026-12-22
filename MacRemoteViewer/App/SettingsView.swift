@@ -156,6 +156,7 @@ struct SettingsView: View {
                     Text(L10n.string(.localMCPDiagnosticsUnavailable, language: language))
                         .font(.footnote).foregroundStyle(.orange)
                 }
+                MCPSetupGuideView(language: language)
                 Button(L10n.string(.openLogFolder, language: language)) {
                     model.revealLogFolder()
                 }
