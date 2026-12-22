@@ -6,7 +6,16 @@ $pin='4f4388468a7ac5286bd1f1924ef02e7281a60a600390a7cfcfd55809efc0889f'
 $url='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-gt-x64.msi'
 $file=Join-Path $Scratch 'official-viogpu-readonly.msi'
 Invoke-WebRequest -UseBasicParsing -Uri $url -MaximumRedirection 0 -OutFile $file
-if((Get-FileHash $file -Algorithm SHA256).Hash -ne $pin){throw 'Unexpected official MSI digest'}
+$actual=(Get-FileHash $file -Algorithm SHA256).Hash
+if($actual -ne $pin){
+  $stream=[IO.File]::OpenRead($file)
+  try {
+    $header=New-Object byte[] 8
+    $n=$stream.Read($header,0,$header.Length)
+    $magic=[BitConverter]::ToString($header,0,$n)
+    throw "Official MSI refused: received $($stream.Length) bytes; header=$magic SHA256=$actual. No MSI database opened."
+  } finally { $stream.Dispose() }
+}
 $msi=New-Object -ComObject WindowsInstaller.Installer
 $db=$msi.OpenDatabase($file,0)
 function Column([string]$sql){
