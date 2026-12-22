@@ -1,0 +1,96 @@
+import XCTest
+@testable import MacRemoteViewerCore
+
+private actor Fixture {
+    let uuid = "12345678-1234-4ABC-8ABC-1234567890AB"
+    var calls: [URLRequest] = []
+    var codes = [21,22]
+    var changed = false
+    var proxy = "http://pve.example:3128"
+    func badProxy() { proxy = "http://not-the-api.example:3128" }
+    func setCodes(_ value:[Int]) { codes = value }
+    func replace() { changed = true }
+    func respond(_ req: URLRequest) throws -> Data {
+        calls.append(req)
+        let path = req.url!.lastPathComponent
+        var data: Any
+        switch path {
+        case "config": data = ["vga":"type=qxl,memory=64", "smbios1":"uuid=" + (changed ? UUID().uuidString : uuid)]
+        case "get-osinfo": data = ["result":["id":"mswindows","machine":"x86_64"]]
+        case "spiceproxy":
+            let file = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/valid-spice.vv")
+            let lines = try String(contentsOf:file,encoding:.utf8).components(separatedBy:"\n")
+            let ca = try XCTUnwrap(lines.first { $0.hasPrefix("ca=") }.map { String($0.dropFirst(3)) })
+            data = ["type":"spice", "tls-port":61001, "host":"pve.example.test", "password":"synthetic-profile",
+                    "ca":ca,"host-subject":"CN=pve.example.test","proxy":proxy]
+        case "exec": data = ["pid":42]
+        case "exec-status": data = ["exited":1,"exitcode":codes.removeFirst()]
+        default: throw QXLError.invalid
+        }
+        return try JSONSerialization.data(withJSONObject: ["data":data])
+    }
+    func count(_ endpoint: String) -> Int { calls.filter { $0.url?.lastPathComponent == endpoint }.count }
+    func commandBodies() throws -> [[String]] {
+        try calls.filter { $0.url?.lastPathComponent == "exec" }.map {
+            try XCTUnwrap((JSONSerialization.jsonObject(with: $0.httpBody!) as? [String:Any])?["command"] as? [String])
+        }
+    }
+}
+final class QXLAPITests: XCTestCase {
+    private func setup() throws -> (QXLManagement,Fixture,UUID) {
+        let f=Fixture(), u=UUID(uuidString:"12345678-1234-4ABC-8ABC-1234567890AB")!
+        let t=try QXLTarget(origin:"https://pve.example:8006",node:"node1",vmid:"104",tokenID:"user@pve!driver")
+        return (try QXLManagement(target:t,secret:"synthetic-token",send:{ try await f.respond($0) }),f,u)
+    }
+    func testReadOnlyBeforeConfirmationAndNoReplay() async throws {
+        let (api,f,u)=try setup()
+        let check=try await api.inspect(expected:u)
+        XCTAssertEqual(check.state,.ready)
+        let permit=try XCTUnwrap(check.permit)
+        let pre=try await f.commandBodies()
+        XCTAssertEqual(pre.count,1); XCTAssertFalse(pre[0].joined().contains("/add-driver"))
+        let result=try await api.confirm(permit)
+        XCTAssertEqual(result,.active)
+        do { _=try await api.confirm(permit); XCTFail("replay was allowed") } catch {}
+        let all=try await f.commandBodies(); XCTAssertEqual(all.count,2); XCTAssertTrue(all.last!.joined().contains("/add-driver"))
+    }
+    func testProfileIssuedOnlyFromBoundOrigin() async throws {
+        let (api,f,u)=try setup()
+        let (profile,id)=try await api.openManagedSession()
+        XCTAssertEqual(id,u); XCTAssertEqual(profile.proxyURL?.host,"pve.example")
+        XCTAssertNil(profile.sourceIdentity); XCTAssertFalse(profile.deleteSourceFile)
+        let count=await f.count("exec"); XCTAssertEqual(count,0)
+        await f.badProxy()
+        do { _=try await api.openManagedSession();XCTFail("cross-origin SPICE proxy accepted") } catch {}
+    }
+    func testAlreadyActiveUnsupportedAndUnknownCannotGrantInstall() async throws {
+        for code in [22,31,32,33,34,35,36,37,38,999] {
+            let (api,f,u)=try setup()
+            await f.setCodes([code])
+            let r=try await api.inspect(expected:u)
+            XCTAssertNil(r.permit); XCTAssertEqual(r.state,QXLResult(exitCode:code))
+        }
+    }
+    func testSelectionChangeCannotInstall() async throws {
+        let (api,f,u)=try setup()
+        let r=try await api.inspect(expected:u); let permit=try XCTUnwrap(r.permit)
+        do { _=try await api.confirm(permit,stillActive:{false});XCTFail("background VM accepted") } catch {}
+        let count=await f.count("exec"); XCTAssertEqual(count,1)
+    }
+    func testUnknownInstallStatusCannotRetryOnSameSession() async throws {
+        let (api,f,u)=try setup()
+        await f.setCodes([21,1,21])
+        let r=try await api.inspect(expected:u); let permit=try XCTUnwrap(r.permit)
+        let outcome=try await api.confirm(permit)
+        XCTAssertEqual(outcome,.unknown)
+        let next=try await api.inspect(expected:u); XCTAssertNil(next.permit)
+    }
+    func testReplacementVMRefusedBeforeMutation() async throws {
+        let (api,f,u)=try setup()
+        let check=try await api.inspect(expected:u)
+        let permit=try XCTUnwrap(check.permit)
+        await f.replace()
+        do { _=try await api.confirm(permit); XCTFail("replacement accepted") } catch {}
+        let count=await f.count("exec"); XCTAssertEqual(count,1)
+    }
+}
