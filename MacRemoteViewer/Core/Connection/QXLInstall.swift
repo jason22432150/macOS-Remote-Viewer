@@ -86,11 +86,16 @@ struct QXLGuestCheck {
     // The only dynamic bytes are Foundation's canonical UUID. Media stays read-only, and the
     // Windows PnP subsystem makes the final binding / signature / ranking decision.
     static func command(uuid: UUID, install: Bool, adapter: QXLAdapter = .qxl) -> [String] {
+        [#"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", fixedScript(uuid: uuid, install: install, adapter: adapter)]
+    }
+
+    /// nil is used only by the packaged local Windows program, which binds its own SMBIOS UUID.
+    static func fixedScript(uuid: UUID?, install: Bool, adapter: QXLAdapter) -> String {
         var code = #"""
         $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';
         try {
         $bios=(Get-CimInstance Win32_ComputerSystemProduct).UUID;
-        if(([Guid]$bios) -ne ([Guid]'TARGET-UUID')){exit 31};
+        if(([Guid]$bios) -ne (TARGET-UUID)){exit 31};
         $os=Get-CimInstance Win32_OperatingSystem;
         if($os.ProductType -ne 1 -or [version]$os.Version -lt [version]'10.0.14393' -or ([version]$os.Version).Major -ne 10 -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64'){exit 31};
         DRIVER-DEFINITION
@@ -132,7 +137,7 @@ struct QXLGuestCheck {
         };
         if($found.Count -ne 1){exit 33};
         """#
-        code = code.replacingOccurrences(of: "TARGET-UUID", with: uuid.uuidString)
+        code = code.replacingOccurrences(of: "TARGET-UUID", with: uuid.map { "[Guid]'\($0.uuidString)'" } ?? "$expectedLocalUUID")
             .replacingOccurrences(of: "DRIVER-DEFINITION", with: adapter.definition)
         if install {
             code += #"""
@@ -146,6 +151,6 @@ struct QXLGuestCheck {
             code += "exit $readyCode;"
         }
         code += "}catch{exit 39}"
-        return [#"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code]
+        return code
     }
 }

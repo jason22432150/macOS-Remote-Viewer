@@ -61,10 +61,10 @@ class Installer:
         self.autostart = self.home/".config/autostart/mrv-qxl-preferred.desktop"
         launcher = f"""#!/bin/sh
 set -eu
-[ "\${{XDG_SESSION_TYPE:-}}" = 'x11' ] || exit 1
+[ "{chr(36)}{{XDG_SESSION_TYPE:-}}" = 'x11' ] || exit 1
 umask 077
 exec /usr/bin/flock -n -F '{self.folder}/watch.lock' /usr/bin/python3 -I '{self.watcher}' --watch
-""".replace("\\$","$")
+"""
         desktop = f"""[Desktop Entry]
 Type=Application
 Name=Mac Remote Viewer QXL resize helper
