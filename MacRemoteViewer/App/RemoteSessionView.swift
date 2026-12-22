@@ -133,7 +133,7 @@ struct SessionToolbarView: View {
                 Spacer()
             }
             if model.qxlSessions[controller.sessionID] != nil && controller.state == .connected {
-                Button(language == .zhHant ? "安裝 QXL 驅動…" : "Install QXL driver…") { model.qxlPanel = QXLPanel(binding:model.qxlSessions[controller.sessionID]) }
+                Button(language == .zhHant ? "安裝顯示驅動…" : "Install display driver…") { model.qxlPanel = QXLPanel(binding:model.qxlSessions[controller.sessionID]) }
             }
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
                 .disabled(controller.state != .connected)

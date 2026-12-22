@@ -4,7 +4,7 @@
 
 第一版範圍見 `macOS-PVE-Remote-Viewer-技術規劃.md`。目前完成階段 A／B 的專案骨架、Parser、session 狀態與 CocoaSpice 連線適配；剪貼簿走 SPICE vdagent。實機 PVE 連線仍待用新下載的 `.vv` 驗證。
 
-- Windows Guest 固定在 1024×768？見 [檢查 QXL、準備官方唯讀媒體與安裝](docs/windows-qxl-driver.md)。受管理模式預設關閉，不會更動以一般 `.vv` 開啟的 Guest。
+- Windows Guest 固定在 1024×768？見 [檢查 QXL / VirtIO GPU、準備官方唯讀媒體與安裝](docs/windows-qxl-driver.md)。受管理模式預設關閉，不會更動以一般 `.vv` 開啟的 Guest。
 
 ## 下載與目前狀態
 

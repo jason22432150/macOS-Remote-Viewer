@@ -5,6 +5,8 @@ private actor Fixture {
     let uuid = "12345678-1234-4ABC-8ABC-1234567890AB"
     var calls: [URLRequest] = []
     var codes = [21,22]
+    var vga = "type=qxl,memory=64"
+    func setVga(_ value:String) { vga = value }
     var changed = false
     var proxy = "http://pve.example:3128"
     func badProxy() { proxy = "http://not-the-api.example:3128" }
@@ -15,7 +17,7 @@ private actor Fixture {
         let path = req.url!.lastPathComponent
         var data: Any
         switch path {
-        case "config": data = ["vga":"type=qxl,memory=64", "smbios1":"uuid=" + (changed ? UUID().uuidString : uuid)]
+        case "config": data = ["vga":vga, "smbios1":"uuid=" + (changed ? UUID().uuidString : uuid)]
         case "get-osinfo": data = ["result":["id":"mswindows","machine":"x86_64"]]
         case "spiceproxy":
             let file = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/valid-spice.vv")
@@ -84,6 +86,26 @@ final class QXLAPITests: XCTestCase {
         let outcome=try await api.confirm(permit)
         XCTAssertEqual(outcome,.unknown)
         let next=try await api.inspect(expected:u); XCTAssertNil(next.permit)
+    }
+    func testVirtIOPermitBoundToItsExactDriver() async throws {
+        let (api,f,u)=try setup()
+        await f.setVga("virtio,memory=64"); await f.setCodes([41,42])
+        let r=try await api.inspect(expected:u)
+        XCTAssertEqual(r.state,.virtioReady)
+        let permit=try XCTUnwrap(r.permit)
+        let result=try await api.confirm(permit)
+        XCTAssertEqual(result,.virtioActiveRunning)
+        let commands=try await f.commandBodies()
+        XCTAssertTrue(commands.allSatisfy{$0.last!.contains("viogpudo.inf") && !$0.last!.contains("qxldod.inf")})
+    }
+    func testChangedGPUAfterConfirmationAndCrossDriverExitFailClosed() async throws {
+        let (api,f,u)=try setup()
+        await f.setVga("virtio"); await f.setCodes([21,41])
+        let wrong=try await api.inspect(expected:u); XCTAssertNil(wrong.permit)
+        let check=try await api.inspect(expected:u); let permit=try XCTUnwrap(check.permit)
+        await f.setVga("qxl")
+        do { _=try await api.confirm(permit);XCTFail("changed adapter accepted") } catch {}
+        let count=await f.count("exec"); XCTAssertEqual(count,2)
     }
     func testReplacementVMRefusedBeforeMutation() async throws {
         let (api,f,u)=try setup()
