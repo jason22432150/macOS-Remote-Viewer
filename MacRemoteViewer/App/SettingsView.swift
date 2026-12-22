@@ -57,6 +57,18 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section(L10n.string(.keyboardMode, language: language)) {
+                Picker(L10n.string(.keyboardMode, language: language), selection: $settings.preferences.guestKeyboardMode) {
+                    Text(L10n.string(.keyboardOff, language: language)).tag(GuestKeyboardMode.off)
+                    Text("Windows").tag(GuestKeyboardMode.windows)
+                    Text("Linux").tag(GuestKeyboardMode.linux)
+                    Text("macOS").tag(GuestKeyboardMode.macOS)
+                }
+                .pickerStyle(.segmented)
+                Text(L10n.string(.keyboardModeHelp, language: language))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+
             Section(L10n.string(.settingsLanguage, language: language)) {
                 Picker(
                     L10n.string(.language, language: language),

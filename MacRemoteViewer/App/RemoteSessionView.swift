@@ -34,6 +34,10 @@ struct RemoteSessionView: View {
 
     private func syncMouseInput() {
         let preferences = model.settings.preferences
+        if router.keyboardMode != preferences.guestKeyboardMode {
+            for key in router.releaseAll() { controller.sendKey(key) }
+            router.keyboardMode = preferences.guestKeyboardMode
+        }
         router.invertScrollWheel = preferences.invertScrollWheel
         router.horizontalScrollCompatibility = preferences.horizontalScrollCompatibility
         router.mouseWheelSensitivity = preferences.mouseWheelSensitivity
@@ -101,20 +105,9 @@ struct SessionToolbarView: View {
     private var language: AppLanguage { model.settings.language }
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            if controller.state == .connected, let instructions = mouseReleaseInstructions {
-                Label(instructions, systemImage: "keyboard")
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-            }
-        }
-        .navigationTitle(controller.profile?.title ?? "SPICE")
-        .background(.bar)
+        toolbar
+            .navigationTitle(controller.profile?.title ?? "SPICE")
+            .background(.bar)
     }
 
     private var mouseReleaseInstructions: String? {
@@ -126,7 +119,19 @@ struct SessionToolbarView: View {
     private var toolbar: some View {
         HStack {
             Button(L10n.string(.close, language: language)) { model.closeSession(controller.sessionID) }
-            Spacer()
+            if controller.state == .connected, let instructions = mouseReleaseInstructions {
+                Label(instructions, systemImage: "keyboard")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(instructions)
+                    .accessibilityLabel(Text(instructions))
+                    // Give up hint width before compressing the session controls.
+                    .layoutPriority(-1)
+            } else {
+                Spacer()
+            }
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
                 .disabled(controller.state != .connected)
             Button(L10n.string(controller.relativeMouseRequested ? .relativeMouseOff : .relativeMouseOn, language: language)) {
@@ -145,6 +150,7 @@ struct SessionToolbarView: View {
 /// A single status bar outside the ZStack. On narrow widths the natural
 /// single-line layout gives way to separate rows rather than overlapping text.
 struct SessionStatusBar: View {
+    @State private var showingResolution = false
     @Environment(AppModel.self) private var model
     var controller: SessionController
     private var language: AppLanguage { model.settings.language }
@@ -208,12 +214,33 @@ struct SessionStatusBar: View {
             } else if controller.state == .connected {
                 Text(L10n.string(.waitingFirstFrame, language: language)).foregroundStyle(.secondary)
             }
-            if let frame = controller.displaySize {
-                Text("\(frame.width)×\(frame.height)")
-                    .monospacedDigit()
-                    .fixedSize(horizontal: true, vertical: false)
+            if controller.state == .connected {
+                Button {
+                    showingResolution.toggle()
+                } label: {
+                    Label(sizeText(controller.displaySize), systemImage: "info.circle")
+                        .monospacedDigit()
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.string(.resolutionDetails, language: language))
+                .accessibilityLabel(Text(L10n.string(.resolutionDetails, language: language)))
+                .popover(isPresented: $showingResolution) {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.string(.resolutionDetails, language: language)).font(.headline)
+                            Text(L10n.string(.resolutionRequest, language: language) + ": " + sizeText(controller.lastSentResolution))
+                            Text(L10n.string(.resolutionActual, language: language) + ": " + sizeText(controller.displaySize))
+                            Text(L10n.string(!controller.agent.isConnected ? .agentDisconnected :
+                                (controller.agent.supportsMonitorsConfig ? .agentSupportsMonitors : .agentNoMonitors), language: language))
+                        }.padding()
+                    }
+                }
             }
         }
+    }
+
+    private func sizeText(_ frame: RemoteFrame?) -> String {
+        frame.map { "\($0.width)×\($0.height)" } ?? "—"
     }
 
     @ViewBuilder

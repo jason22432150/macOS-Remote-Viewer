@@ -80,6 +80,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case recordLogsHelp
     case openLogFolder
     case clipboardAndResolutionHelp
+    case keyboardMode, keyboardOff, keyboardModeHelp, resolutionDetails, resolutionRequest, resolutionActual, agentDisconnected, agentSupportsMonitors, agentNoMonitors
     case keyboardHelp
     case errorFileTooLarge
     case errorInvalidEncoding
@@ -144,6 +145,15 @@ public enum L10n {
     ]
 
     private static let zhHant: [L10nKey: String] = [
+        .keyboardMode: "遠端鍵盤對應",
+        .keyboardOff: "關閉",
+        .keyboardModeHelp: "Windows／Linux：僅將 ⌘C、⌘V 轉為 Ctrl+C、Ctrl+V；macOS／關閉：原樣傳送。此設定不會開啟剪貼簿共享。",
+        .resolutionDetails: "解析度診斷",
+        .resolutionRequest: "最近送出的尺寸",
+        .resolutionActual: "遠端回報尺寸",
+        .agentDisconnected: "Guest Agent：未連線",
+        .agentSupportsMonitors: "Guest Agent：已連線，支援調整解析度",
+        .agentNoMonitors: "Guest Agent：已連線，不支援調整解析度",
         .welcomeSubtitle: "雙擊或拖入 PVE 下載的 .vv 連線檔，即可開啟 SPICE 遠端畫面。",
         .openVV: "開啟 .vv",
         .openVVEllipsis: "開啟 .vv…",
@@ -250,6 +260,15 @@ public enum L10n {
     ]
 
     private static let english: [L10nKey: String] = [
+        .keyboardMode: "Guest keyboard mapping",
+        .keyboardOff: "Off",
+        .keyboardModeHelp: "Windows/Linux: only ⌘C and ⌘V become Ctrl+C and Ctrl+V. macOS/Off: pass through unchanged. This does not enable clipboard sharing.",
+        .resolutionDetails: "Resolution details",
+        .resolutionRequest: "Last requested size",
+        .resolutionActual: "Reported guest size",
+        .agentDisconnected: "Guest agent: disconnected",
+        .agentSupportsMonitors: "Guest agent: connected; monitor configuration supported",
+        .agentNoMonitors: "Guest agent: connected; monitor configuration unsupported",
         .welcomeSubtitle: "Double-click or drop a .vv file downloaded from PVE to open the SPICE session.",
         .openVV: "Open .vv",
         .openVVEllipsis: "Open .vv…",

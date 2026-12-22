@@ -3313,6 +3313,49 @@ static BOOL mrv_scanout_pixel(id<MTLTexture> texture, id<MTLCommandQueue> queue,
     ])
 
 
+def overlay_display_geometry_notifications(checkout: Path) -> None:
+    """Forward valid primary-surface geometry even without a fresh monitor event."""
+    _replace_once(checkout / "Sources" / "CocoaSpice" / "CSConnection.m", [
+        ("""static void cs_main_agent_update(SpiceChannel *main, gpointer data)""",
+         """// The primary surface can change after (or without) a monitors notification.
+static void cs_display_primary_created(SpiceChannel *channel, gint format,
+                                      gint width, gint height, gint stride,
+                                      gint shmid, gpointer imgdata, gpointer data)
+{
+    CSConnection *self = (__bridge CSConnection *)data;
+    for (CSChannel *candidate in self.channels) {
+        if (candidate.spiceChannel != channel || ![candidate isKindOfClass:CSDisplay.class]) continue;
+        CSDisplay *display = (CSDisplay *)candidate;
+        // Only update a display already announced by the monitor lifecycle.
+        // CSDisplay's regular handler ran before this after-handler.
+        CGSize size = display.displaySize;
+        if (display.hasInitialConfig && size.width > 0 && size.height > 0) {
+            [self.delegate spiceDisplayUpdated:self display:display];
+        }
+        break;
+    }
+}
+
+static void cs_main_agent_update(SpiceChannel *main, gpointer data)"""),
+        ("""        g_signal_connect_after(channel, "notify::monitors",
+                               G_CALLBACK(cs_display_monitors), (__bridge void *)self);""",
+         """        g_signal_connect_after(channel, "notify::monitors",
+                               G_CALLBACK(cs_display_monitors), (__bridge void *)self);
+        g_signal_connect_after(channel, "display-primary-create",
+                               G_CALLBACK(cs_display_primary_created), (__bridge void *)self);"""),
+        ("""        g_signal_handlers_disconnect_by_func(channel, G_CALLBACK(cs_display_monitors), (__bridge void *)self);""",
+         """        g_signal_handlers_disconnect_by_func(channel, G_CALLBACK(cs_display_monitors), (__bridge void *)self);
+        g_signal_handlers_disconnect_by_func(channel, G_CALLBACK(cs_display_primary_created), (__bridge void *)self);"""),
+        ("""    } else {
+        [self.delegate spiceDisplayDestroyed:self display:display];
+    }""",
+         """    } else {
+        display.hasInitialConfig = NO;
+        [self.delegate spiceDisplayDestroyed:self display:display];
+    }"""),
+    ])
+
+
 def main() -> None:
     checkout = Path(sys.argv[1]) if len(sys.argv) > 1 else CHECKOUT
     if not (checkout / "Package.swift").exists():
@@ -3355,6 +3398,7 @@ def main() -> None:
     overlay_clipboard_request_epochs(checkout)
     overlay_channel_lifetime_guards(checkout)
     overlay_connection_lifecycle(checkout)
+    overlay_display_geometry_notifications(checkout)
     print(f"已套用 Homebrew overlay：{checkout}")
 
 

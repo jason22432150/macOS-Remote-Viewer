@@ -751,3 +751,14 @@ User requested a global local-cursor toggle defaulting to visible. Add persisted
 
 
 Cursor change CI #46574656622: 202/202 Swift tests passed including preference persistence/migration and visibility policy; app, source audit and pruned runtime all green. Real mouse/capture validation remains pending. Add explicit [test-dmg] CI opt-in to make the already-tested pruned image and checksum downloadable as a short-lived Actions artifact, only after the runtime tests succeed. No new workflow, no change to alpha.1 release, no claim of complete license review, no new App changes. Existing experimental package warnings remain.
+
+
+## Issue #1: primary surface geometry notification (C-T01-R01)
+
+Real guest observations: GNOME/Wayland current 1920×1094 at scale 1; earlier viewer 1920×1152, 58-row discrepancy. After guest reboot, viewer status stuck at 64×64 and image visibly magnified/cropped. Pinned CocoaSpice updates visibleArea in its primary-create handler but CSConnection previously only forwarded geometry on notify::monitors. Add a worker-side after-handler for display-primary-create to notify an already-announced display with its valid effective size; retain monitor callbacks, reset announcement on monitor removal, disconnect added handler on channel teardown. Existing adapter FIFO and connection identity checks remain. No heuristic black-pixel cropping or guest settings change. Extend overlay transformation assertions; existing resize and lifecycle CI gates remain required. A dedicated boot-transition runtime regression and real PVE validation are still needed; not proof that this also fixes the earlier 58-row band. No release or merge.
+
+### 工具列、鍵盤對應與唯讀診斷
+
+- 連線後，釋放鍵盤／滑鼠的提示位於「關閉」右側；縮窄視窗時保留單行，停留在提示上可閱讀全文。
+- 在「設定 → 遠端鍵盤對應」選 Windows／Linux，只會將遠端畫面內的 ⌘C／⌘V 送為 Ctrl+C／Ctrl+V。macOS 與關閉保留原鍵；既有設定預設關閉。實體 Ctrl+C 仍為 Ctrl+C，在終端機可能是中斷而不是複製；許多 Linux 終端機使用 Ctrl+Shift+C/V。此設定不變更剪貼簿共享。
+- 比對同一部 VM：記下 guest 顯示設定中的尺寸；點狀態列的尺寸／資訊圖示，確認「最近送出的尺寸」、遠端回報尺寸與 Guest Agent 的 monitors-config 能力。改一次視窗尺寸後再比較。尚未送出或尚未收到報告時以「—」顯示；兩個方向的數值不應混為一談。這個視窗只顯示診斷，不會再送解析度要求。

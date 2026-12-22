@@ -455,6 +455,26 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(engine.requestedResolutions.count, 1)
     }
 
+    func testDiagnosticsDistinguishLastRequestFromReportedSizeWithoutRetry() throws {
+        let engine = MockEngine()
+        let controller = SessionController(engine: engine, resolutionDebounce: .zero, resolutionRetryDelay: .zero)
+        try connect(controller, engine: engine, monitorsConfig: true)
+        let initial = RemoteFrame(width: 1024, height: 768)
+        let desired = RemoteFrame(width: 1600, height: 900)
+        engine.delegate?.engineDidUpdateDisplay(initial)
+        XCTAssertNil(controller.lastSentResolution)
+        controller.updateViewportSize(CGSize(width: 1600, height: 900))
+        XCTAssertEqual(controller.lastSentResolution, desired)
+        XCTAssertEqual(controller.displaySize, initial)
+        engine.delegate?.engineDidUpdateDisplay(desired)
+        XCTAssertEqual(controller.lastSentResolution, desired)
+        XCTAssertEqual(controller.displaySize, desired)
+        XCTAssertEqual(engine.requestedResolutions.count, 1)
+        engine.delegate?.engineDidLoseDisplay()
+        XCTAssertNil(controller.lastSentResolution)
+        XCTAssertNil(controller.displaySize)
+    }
+
     func testRetriesWhenGuestDoesNotApplyRequestedSize() async throws {
         let engine = MockEngine()
         let controller = SessionController(
