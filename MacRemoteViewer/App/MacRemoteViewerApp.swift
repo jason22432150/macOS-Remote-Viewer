@@ -2238,7 +2238,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     throw SessionError.engineUnavailable
                 }
                 auxiliary.close()
-                print("MRV_PRESENTATION_REUSES_WORKSPACE_OK")
+                NSApp.hide(nil)
+                let hideDeadline = ContinuousClock.now + .seconds(3)
+                while !NSApp.isHidden && ContinuousClock.now < hideDeadline {
+                    try await Task.sleep(for:.milliseconds(50))
+                }
+                guard NSApp.isHidden else { throw SessionError.engineUnavailable }
+                _ = AppWindowPresenter.present(application:NSApp, keeping:main)
+                let revealDeadline = ContinuousClock.now + .seconds(3)
+                while (NSApp.isHidden || !main.isVisible) && ContinuousClock.now < revealDeadline {
+                    try await Task.sleep(for:.milliseconds(50))
+                }
+                guard !NSApp.isHidden, main.isVisible else { throw SessionError.engineUnavailable }
+                print("MRV_PRESENTATION_REUSES_WORKSPACE_OK minimized=1 hidden=1")
                 // No live sessions or GPU work in this startup-only probe.
                 // Verify the actual native admission/drain/restart mechanism.
                 guard CSMain.shared.mrvVerifyWorkerLifecycle() else {

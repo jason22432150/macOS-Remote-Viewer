@@ -49,14 +49,21 @@ import Foundation
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !windows(pid).isEmpty
         }
         let original=windows(pid)
-        guard instance.hide() else { throw Failure.timedOut("could not hide test app") }
-        try await awaitState("hide"){instance.isHidden && windows(pid).isEmpty}
+        // macOS can deny one process's request to hide another. Put Finder in front
+        // with LaunchServices instead; the in-process startup probe tests self-hide.
+        let finder=URL(fileURLWithPath:"/System/Library/CoreServices/Finder.app")
+        let finderConfig=NSWorkspace.OpenConfiguration()
+        finderConfig.activates=true
+        let foreground=try await NSWorkspace.shared.openApplication(at:finder,configuration:finderConfig)
+        try await awaitState("could not foreground Finder") {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground.processIdentifier
+        }
         let warm=try await send("warm")
         guard warm.processIdentifier == pid else { throw Failure.differentWindow }
         try await awaitState("warm open did not reveal existing workspace") {
             !instance.isHidden && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
                 !windows(pid).isDisjoint(with:original)
         }
-        print("MRV_LAUNCHSERVICES_DOCUMENT_OPEN_OK cold=1 hidden-warm=1 reused-window=1")
+        print("MRV_LAUNCHSERVICES_DOCUMENT_OPEN_OK cold=1 background-warm=1 reused-window=1")
     }
 }
