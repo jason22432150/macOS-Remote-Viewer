@@ -2309,6 +2309,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     try await Task.sleep(for: .milliseconds(100))
                 }
+                // This probe owns its presentation from here. A retry scheduled by
+                // didFinishLaunching must not undo the intentional hide/minimize below.
+                windowPresentationTask?.cancel()
+                windowPresentationTask = nil
+                func requireState(_ name: String, _ condition: () -> Bool) async throws {
+                    let limit = ContinuousClock.now + .seconds(6)
+                    while !condition() {
+                        guard ContinuousClock.now < limit else {
+                            print("MRV_WINDOW_PROBE_TIMEOUT step=\(name) active=\(NSApp.isActive) hidden=\(NSApp.isHidden)")
+                            throw SessionError.engineUnavailable
+                        }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                }
                 // Test AppKit ordering independently of the unscriptable physical Finder/Dock.
                 guard let main = NSApp.windows.first(where:AppWindowPresenter.isWorkspaceWindow) else {
                     throw SessionError.engineUnavailable
@@ -2318,24 +2332,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 auxiliary.isReleasedWhenClosed = false
                 auxiliary.makeKeyAndOrderFront(nil)
                 main.miniaturize(nil)
+                try await requireState("minimize") { main.isMiniaturized }
                 let outcome = AppWindowPresenter.present(application:NSApp,keeping:main)
-                guard outcome.keptWindow === main, auxiliary.isVisible, !main.isMiniaturized,
+                guard outcome.keptWindow === main, auxiliary.isVisible,
                       NSApp.windows.filter(AppWindowPresenter.isWorkspaceWindow).count == 1 else {
+                    print("MRV_WINDOW_PROBE_FAILED step=window-identity")
                     throw SessionError.engineUnavailable
                 }
+                try await requireState("restore-minimized") { main.isVisible && !main.isMiniaturized }
                 auxiliary.close()
+                // Activation is asynchronous. Hiding immediately after a restore
+                // races its pending foreground request, hiding and revealing in one turn.
+                try await requireState("foreground-before-hide") { NSApp.isActive && main.isKeyWindow }
                 NSApp.hide(nil)
-                let hideDeadline = ContinuousClock.now + .seconds(3)
-                while !NSApp.isHidden && ContinuousClock.now < hideDeadline {
-                    try await Task.sleep(for:.milliseconds(50))
-                }
-                guard NSApp.isHidden else { throw SessionError.engineUnavailable }
+                try await requireState("hide") { NSApp.isHidden }
                 _ = AppWindowPresenter.present(application:NSApp, keeping:main)
-                let revealDeadline = ContinuousClock.now + .seconds(3)
-                while (NSApp.isHidden || !main.isVisible) && ContinuousClock.now < revealDeadline {
-                    try await Task.sleep(for:.milliseconds(50))
-                }
-                guard !NSApp.isHidden, main.isVisible else { throw SessionError.engineUnavailable }
+                try await requireState("restore-hidden") { !NSApp.isHidden && main.isVisible }
                 print("MRV_PRESENTATION_REUSES_WORKSPACE_OK minimized=1 hidden=1")
                 // No live sessions or GPU work in this startup-only probe.
                 // Verify the actual native admission/drain/restart mechanism.
