@@ -101,21 +101,30 @@ final class MCPActionCoordinator {
         let center = NotificationCenter.default
         windowObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification,
                                                   object: nil, queue: .main) { [weak self] event in
+            // AppKit sends this on the main queue. Only the sendable identity,
+            // never the Notification or any window state, crosses isolation.
+            guard let object = event.object else { return }
+            let identity = ObjectIdentifier(object as AnyObject)
             MainActor.assumeIsolated {
-                guard let self, let window = event.object as? NSWindow else { return }
-                if let prompt = self.prompt, window !== prompt.host && window !== prompt.alert.window {
+                guard let self else { return }
+                if let prompt = self.prompt, identity != ObjectIdentifier(prompt.host),
+                   identity != ObjectIdentifier(prompt.alert.window) {
                     self.revokePrompt(.notForeground)
                 }
-                if let panel = self.reconnectPanel, window !== panel && window !== self.reconnectHost {
+                if let panel = self.reconnectPanel, identity != ObjectIdentifier(panel),
+                   identity != self.reconnectHost.map(ObjectIdentifier.init) {
                     self.contextWillChange()
                 }
             }
         })
         windowObservers.append(center.addObserver(forName: NSWindow.willCloseNotification,
                                                   object: nil, queue: .main) { [weak self] event in
+            guard let object = event.object else { return }
+            let identity = ObjectIdentifier(object as AnyObject)
             MainActor.assumeIsolated {
-                guard let self, let window = event.object as? NSWindow else { return }
-                if self.prompt?.host === window || self.reconnectHost === window { self.contextWillChange() }
+                guard let self else { return }
+                if identity == self.prompt.map({ ObjectIdentifier($0.host) })
+                    || identity == self.reconnectHost.map(ObjectIdentifier.init) { self.contextWillChange() }
             }
         })
     }
