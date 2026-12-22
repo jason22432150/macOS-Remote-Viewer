@@ -13,12 +13,24 @@ PROJECT = ROOT / "MacRemoteViewer.xcodeproj"
 SWIFT = [
     "App/MacRemoteViewerApp.swift",
     "App/AppModel.swift",
+    "App/MCPActionCoordinator.swift",
+    "App/MCPSetupGuideView.swift",
+    "Core/Diagnostics/MCPStdio.swift",
+    "Core/Diagnostics/MCPSetupGuide.swift",
+    "Core/Diagnostics/MCPDiagnostics.swift",
+    "Core/Diagnostics/MCPDiagnosticsSocket.swift",
+    "Core/Diagnostics/MCPActions.swift",
+    "Core/Diagnostics/MCPActionSocket.swift",
     "App/ContentView.swift",
+    "App/QXLInstallSheet.swift",
     "App/RemoteSessionView.swift",
     "App/SettingsView.swift",
     "Core/Connection/SessionError.swift",
     "Core/Connection/SessionState.swift",
     "Core/Connection/ConnectionProfile.swift",
+    "Core/Connection/QXLInstall.swift",
+    "Core/Connection/LinuxRepairPayload.swift",
+    "Core/Connection/QXLManagement.swift",
     "Core/Connection/SpiceEngine.swift",
     "Core/Connection/GuestPointerMapping.swift",
     "Core/Connection/GuestResolutionPolicy.swift",
@@ -95,6 +107,7 @@ def main() -> None:
     refs = []
     build_files = []
     source_entries = []
+    resource_entries = []
     group_children = []
 
     def add_ref(path: str, file_type: str) -> str:
@@ -121,6 +134,13 @@ def main() -> None:
         add_source(path, "sourcecode.c.objc")
     for path in HEADERS:
         add_ref(path, "sourcecode.c.h")
+
+    for path in ("../GuestTools/install_qxl_preferred.py","../GuestTools/qxl_preferred.py"):
+        ref = add_ref(path, "text.script.python")
+        rid = file_id(path, "resource")
+        name = Path(path).name
+        build_files.append(f'\t\t{rid} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {ref} /* {name} */; }};\n')
+        resource_entries.append(f'\t\t\t\t{rid} /* {name} in Resources */,\n')
 
     info_ref = add_ref("App/Info.plist", "text.plist.xml")
     ent_ref = add_ref("App/MacRemoteViewer.entitlements", "text.plist.entitlements")
@@ -252,7 +272,7 @@ def main() -> None:
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-			);
+{''.join(resource_entries)}			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
 /* End PBXResourcesBuildPhase section */

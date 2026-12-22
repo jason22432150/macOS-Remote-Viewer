@@ -1,0 +1,6 @@
+# MCP operations delivery plan
+
+1. Add red policy tests for disabled/live-generation/foreground and malformed input, allowlisted schemas, per-session/global rate, duplicate/replay, approval token lifetime/cancel/decline/stale revalidation. Implement MCPActions.swift and its safe decoders, with no AppKit dependency.
+2. Add red IPC tests with a synthetic action host from MCP stdio. Extend the existing private-endpoint hygiene without changing diagnostic messages, implement one bounded action transport, revocable after caller disconnect/timeout, and add the five tool schemas/modern and legacy routing. Use structured outcomes only.
+3. Add controller tests for one-shot retries, stale targets and transient per-session preferences. Route synchronous actions on MainActor, implement the Settings switch and local cancel-default confirmation sheet, invalidate on focus/selection change, and use a fresh manual .vv picker for confirmed reconnect.
+4. Add a safe synthetic packaged App probe for local confirmation/refusal and run it in CI. Verify both packaged stdio transport and pure native/real IPC tests; use actual isolated Codex discovery. Update README and re-review around app approval and lifecycle. Update only Draft #3 and inspect its exact-head CI and ARM64 preview.

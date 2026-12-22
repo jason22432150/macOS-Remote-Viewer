@@ -1,0 +1,3 @@
+# Windows QXL / VirtIO GPU 顯示驅動安裝
+核准方案：在 macOS Viewer 使用 Proxmox VE HTTPS API 與已啟用的 QEMU Guest Agent。由使用者明確選定叢集、節點及 VM，經同一 API 建立全新 SPICE 工作階段。一般匯入的 .vv 只具有連線權，不會被升格為管理權。Windows x64、QXL 或 VirtIO GPU 硬體、可信已掛載媒體、裝置上現有驅動、VM 身分均在 Guest 檢查。獨立明示確認後才安裝並回讀裝置狀態。沒有任何自動重開機、整套 VirtIO 更新或簽章例外。
+選擇真正的使用者觸發安裝而非單純複製說明；拒絕按鍵模擬、遠端下載執行或可輸入任意命令的介面。官方只讀光碟取得/掛載仍由管理員完成；無媒體、無硬體、無權限、無法證實來源皆改顯示官方手動指引。Windows 10 x64 使用已核實 QXL 0.21；Windows 11 x64 使用 Fedora 官方 VirtIO 0.1.302-1 的 viogpudo。PVE 顯卡類型、Guest 實際硬體 ID 與支援的 Windows 版本必須一致；不替使用者切換顯示裝置。VirtIO 解析度服務只讀取狀態；若服務未安裝或未執行，提供官方 MSI 自訂元件的人工操作指引，不自動安裝整套工具或變更服務。只發 Draft PR，不替使用者存取真實 PVE。

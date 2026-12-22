@@ -82,6 +82,8 @@ def smoke_test(app, temp):
     # Test the actual packaged executable, not a mocked launch policy.
     for arguments, opted_in in [
         (["--startup-smoke-test"], False),
+        (["--display-repair-probe"], False),
+        (["--display-repair-probe","extra"], True),
         (["--loopback-spice-auth-probe", "not-read.vv"], False),
         (["--startup-smoke-test", "extra"], True),
         (["--startup-smoke-test", "--scanout-runtime-probe"], True),
@@ -112,6 +114,18 @@ def smoke_test(app, temp):
 
     startup_smoke(env)
     print("AppKit/Metal/worker startup smoke passed.")
+    for platform in ("Windows-x64","Kali-X11"):
+        kit = copied/"Contents"/"Resources"/f"MacRemoteViewer-GuestRepair-{platform}.zip"
+        companion = kit.with_suffix(".zip.sha256")
+        if (kit.is_symlink() or companion.is_symlink()
+                or companion.read_text().split() != [sha256(kit),kit.name]):
+            raise ValueError("Guest kit checksum mismatch")
+    repair = subprocess.run([str(executable),"--display-repair-probe"],cwd=temp,env=env,
+                            capture_output=True,text=True,timeout=30)
+    marker = "MRV_DISPLAY_REPAIR_APP_OK local-only bundled-kits=2"
+    if repair.returncode or repair.stdout.splitlines().count(marker) != 1:
+        raise ValueError(f"Display repair packaged smoke failed ({repair.returncode})")
+    print(marker)
 
     # Start the same executable with an explicitly nonzero inherited soft
     # core limit where the CI parent's hard limit permits it. No deliberate

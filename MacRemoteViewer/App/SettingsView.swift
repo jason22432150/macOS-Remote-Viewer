@@ -131,6 +131,14 @@ struct SettingsView: View {
             }
 
             Section(L10n.string(.settingsDiagnostics, language: language)) {
+                Toggle(L10n.string(.localMCPDiagnostics, language: language),
+                       isOn: $settings.preferences.mcpDiagnosticsEnabled)
+                Text(L10n.string(.localMCPDiagnosticsHelp, language: language))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if settings.preferences.mcpDiagnosticsEnabled && !model.mcpDiagnosticsRunning {
+                    Text(L10n.string(.localMCPDiagnosticsUnavailable, language: language))
+                        .font(.footnote).foregroundStyle(.orange)
+                }
                 Toggle(
                     L10n.string(.recordLogs, language: language),
                     isOn: $settings.preferences.loggingEnabled
@@ -138,6 +146,17 @@ struct SettingsView: View {
                 Text(L10n.string(.recordLogsHelp, language: language))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Toggle(L10n.string(.mcpOperations, language: language), isOn: Binding(
+                    get: { model.mcpActions.isEnabled }, set: { model.mcpActions.setEnabled($0) }
+                ))
+                .disabled(!model.mcpDiagnosticsRunning)
+                Text(L10n.string(.mcpOperationsHelp, language: language))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if model.mcpActions.failedToStart {
+                    Text(L10n.string(.localMCPDiagnosticsUnavailable, language: language))
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+                MCPSetupGuideView(language: language)
                 Button(L10n.string(.openLogFolder, language: language)) {
                     model.revealLogFolder()
                 }

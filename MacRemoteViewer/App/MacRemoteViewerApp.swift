@@ -6,19 +6,41 @@ import Darwin
 import CocoaSpiceRenderer
 
 @main
+enum MacRemoteViewerEntrypoint {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.contains("--mcp") {
+            guard arguments.elementsEqual(["--mcp"]) else { Darwin.exit(64) }
+            MCPDiagnosticsCommand.run(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            return
+        }
+        MacRemoteViewerApp.main()
+    }
+}
+
 struct MacRemoteViewerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    var body: some Scene {
-        // 單一 `Window`：Finder 雙擊不可再建 WindowGroup 場景。
-        // 第二扇主窗會對同一 SPICE session 再掛 Metal renderer，畫面會黑掉或卡住。
-        Window("Mac Remote Viewer", id: "main") {
+    @Environment(\.openWindow) private var openWindow
+
+    private var workspace: some Scene {
+        // Register from the App, not ContentView: a document may arrive before any
+        // content view exists. Opening this unique Window reuses an existing scene.
+        let open = openWindow
+        appDelegate.openWorkspace = { open(id: "main") }
+        return Window("Mac Remote Viewer", id: "main") {
             ContentView()
-                .background(MainWorkspaceWindowMarker())
+                .background(MainWorkspaceWindowMarker(attached: appDelegate.workspaceAttached))
                 .environment(appDelegate.model)
                 .environment(appDelegate.model.settings)
                 .environment(\.locale, appDelegate.model.settings.language.locale)
         }
+    }
+
+    var body: some Scene {
+        // 單一 `Window`：Finder 雙擊不可再建 WindowGroup 場景。
+        // 第二扇主窗會對同一 SPICE session 再掛 Metal renderer，畫面會黑掉或卡住。
+        workspace
         // Finder 開檔只走 AppDelegate；SwiftUI 若也收 external event 會重建 ContentView，
         // 第一個連線的 Metal renderer 會被卸掉，畫面卡住。
         .handlesExternalEvents(matching: [])
@@ -29,6 +51,9 @@ struct MacRemoteViewerApp: App {
                     appDelegate.model.chooseFile()
                 }
                 .keyboardShortcut("o", modifiers: .command)
+                Button(appDelegate.model.settings.language == .zhHant ? "PVE 遠端顯示修復管理連線…" : "PVE display repair managed session…") {
+                    appDelegate.model.qxlPanel = QXLPanel(binding:nil)
+                }
             }
             CommandMenu(L10n.string(.menuSession, language: appDelegate.model.settings.language)) {
                 Button(L10n.string(.sendCtrlAltDel, language: appDelegate.model.settings.language)) {
@@ -58,13 +83,26 @@ struct MacRemoteViewerApp: App {
 /// Only the actual SwiftUI main scene carries this marker. Settings and
 /// synthetic workspace windows must never become the file-open target.
 private struct MainWorkspaceWindowMarker: NSViewRepresentable {
+    let attached: @MainActor (NSWindow) -> Void
     func makeNSView(context: Context) -> MainWorkspaceWindowMarkerView {
-        MainWorkspaceWindowMarkerView(frame: .zero)
+        let view = MainWorkspaceWindowMarkerView(frame: .zero)
+        view.attached = attached
+        return view
     }
     func updateNSView(_ nsView: MainWorkspaceWindowMarkerView, context: Context) {}
 }
 
 private final class MainWorkspaceWindowMarkerView: NSView {
+    var attached: (@MainActor (NSWindow) -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        AppWindowPresenter.recordWorkspace(window)
+        Task { @MainActor [weak self, weak window] in
+            guard let self, let window, self.window === window else { return }
+            self.attached?(window)
+        }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -94,6 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private var isIntegrationProbe: Bool { probeLaunch == .allowed }
     private var portableRegistryDirectory: URL?
+    var openWorkspace: (@MainActor () -> Void)?
+    private var documentDeadline: ContinuousClock.Instant?
+    private var requestedScene = false
+    private var launchFinished = false
     private var windowPresentationTask: Task<Void, Never>?
     /// 已在畫面上、帶 Metal 的那扇主窗。關多餘窗時必須對這個物件，不可改選最前面那扇。
     private weak var keptMainWindow: NSWindow?
@@ -133,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard !urls.isEmpty else { return }
-        presentMainWindowWhenReady()
+        requestDocumentWindow()
         incomingFiles.handle(urls)
         closeExtraMainWindowsAfterSceneUpdate()
     }
@@ -143,18 +185,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("MRV_PROBE_IGNORED_OPEN_FILE")
             return true
         }
-        presentMainWindowWhenReady()
+        requestDocumentWindow()
         incomingFiles.handle([URL(fileURLWithPath: filename)])
         closeExtraMainWindowsAfterSceneUpdate()
         return true
+    }
+
+    private func runDisplayRepairProbe() {
+        let panel = QXLPanel(binding:nil,sessionID:"unmanaged-display-repair-fixture")
+        let host = NSHostingView(rootView: QXLInstallSheet(panel:panel).environment(model))
+        let fitting = host.fittingSize
+        host.frame = NSRect(origin:.zero,size:fitting)
+        host.layoutSubtreeIfNeeded()
+        guard fitting.width >= 500, fitting.height > 100, (try? DisplayRepairAssets.payload()) != nil,
+              [DisplayRepairPlatform.windows,.linuxQXL].allSatisfy({ platform in
+                  guard let url = DisplayRepairAssets.archive(platform), let data = try? Data(contentsOf:url),
+                        data.count < 1_000_000 else { return false }
+                  return data.prefix(4).elementsEqual([0x50,0x4b,0x03,0x04])
+              }) else { print("MRV_DISPLAY_REPAIR_APP_FAILED");Darwin.exit(1) }
+        print("MRV_DISPLAY_REPAIR_APP_OK local-only bundled-kits=2")
+        Darwin.exit(0)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 安裝後立刻登錄文件類型，否則 Finder「打開方式」可能看不到這個 App。
         let arguments = ProcessInfo.processInfo.arguments
         if !isIntegrationProbe {
+            model.activateMCPSettings()
             LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
-            presentMainWindowWhenReady()
+            launchFinished = true
+            if documentDeadline != nil { presentMainWindowWhenReady() }
             return
         } else if arguments.contains("--startup-smoke-test") {
             // Startup smoke still requires the actual main window.
@@ -162,6 +222,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if arguments.contains("--startup-smoke-test") {
             runStartupSmokeTest()
+        } else if arguments.contains("--display-repair-probe") {
+            runDisplayRepairProbe()
+        } else if arguments.contains("--mcp-confirmation-probe") {
+            runMCPConfirmationProbe()
+        } else if arguments.contains("--mcp-setup-guide-probe") {
+            runMCPSetupGuideProbe()
         } else if arguments.contains("--scanout-runtime-probe") || arguments.contains("--scanout-drawable-probe") {
             runScanoutRuntimeProbe(presentDrawable: arguments.contains("--scanout-drawable-probe"))
         } else if let index = arguments.firstIndex(of: "--loopback-tls-probe") {
@@ -193,15 +259,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runLoopbackSpiceClipboardProbe(file: URL(fileURLWithPath: arguments[index + 1]))
         } else if let index = arguments.firstIndex(of: "--loopback-spice-agent-probe") {
             guard arguments.count == index + 3,
-                  ["full", "limited", "monitor-full", "monitor-limited", "monitor-resize-full", "monitor-stress-full"].contains(arguments[index + 2]) else { Darwin.exit(2) }
-            if arguments[index + 2] == "monitor-stress-full" {
+                  let scenario = IntegrationProbeLaunch.SpiceAgentScenario(rawValue: arguments[index + 2])
+            else { Darwin.exit(2) }
+            if scenario == .monitorStress {
                 runLoopbackResizeStressProbe(file: URL(fileURLWithPath: arguments[index + 1]))
                 return
             }
             runLoopbackSpiceAgentProbe(file: URL(fileURLWithPath: arguments[index + 1]),
-                                       full: arguments[index + 2].hasSuffix("full"),
-                                       monitor: arguments[index + 2].hasPrefix("monitor-"),
-                                       resize: arguments[index + 2] == "monitor-resize-full")
+                                       full: scenario.rawValue.hasSuffix("full"),
+                                       monitor: scenario.rawValue.hasPrefix("monitor-"),
+                                       resize: scenario == .monitorResize || scenario == .monitorResize1280,
+                                       differential: scenario == .monitorResize1280)
         } else if let index = arguments.firstIndex(of: "--loopback-spice-auth-probe") {
             guard index + 1 < arguments.count else { Darwin.exit(2) }
             runLoopbackSpiceAuthProbe(file: URL(fileURLWithPath: arguments[index + 1]))
@@ -1757,7 +1825,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runLoopbackSpiceAgentProbe(file: URL, full: Bool, monitor: Bool, resize: Bool) {
+    private func runLoopbackSpiceAgentProbe(file: URL, full: Bool, monitor: Bool, resize: Bool,
+                                            differential: Bool) {
         Task { @MainActor in
             let controller = SessionController(engine: SpiceEngineAdapter(),
                 resolutionDebounce: .zero, resolutionRetryDelay: resize ? .seconds(3) : .seconds(1),
@@ -1796,7 +1865,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 var requested = false
                 var unapplied = false
                 let originalFrame = RemoteFrame(width: 640, height: 480)
-                let targetFrame = RemoteFrame(width: 1024, height: 768)
+                let targetFrame = differential ? RemoteFrame(width: 1280, height: 800)
+                    : RemoteFrame(width: 1024, height: 768)
+                let targetLabel = "\(targetFrame.width)x\(targetFrame.height)"
+                var sawQueue = false
+                var appliedAttempt: Int?
                 var resized = false
                 while ContinuousClock.now < deadline {
                     resizeCanvas?.attachRendererIfNeeded()
@@ -1832,14 +1905,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 controller.updateViewportSize(CGSize(width: 1024, height: 768))
                             }
                             requested = true
-                            print("MRV_AGENT_MONITOR_TARGET 1024x768")
+                            print("MRV_AGENT_MONITOR_TARGET \(targetLabel)")
+                        }
+                        if differential && requested && !sawQueue, let trace = controller.resolutionDelivery,
+                           trace.frame == targetFrame, trace.receipt?.outcome == .queued,
+                           trace.receipt?.channelID == 0, trace.receipt?.monitorID == 0,
+                           trace.receipt?.agentConnected == true, trace.receipt?.monitorsCapable == true {
+                            sawQueue = true
+                            print("MRV_AGENT_MONITOR_SUBMISSION_QUEUED")
                         }
                         if resize && requested && !resized && controller.displaySize == targetFrame &&
                             colors.contains(0x00ffff) && colors.contains(0xff00ff) &&
                             resizeCanvas?.smokeMappingMatches(targetFrame) == true && controller.hasRenderedFrame &&
-                            !controller.guestDidNotApplyResolution {
+                            !controller.guestDidNotApplyResolution,
+                            !differential || (sawQueue && controller.resolutionDelivery?.stage == .guestReportedTarget) {
                             resized = true
-                            print("MRV_AGENT_RESIZE_APPLIED_OK 1024x768 pixels=cyan,magenta mapping=ok")
+                            if differential {
+                                appliedAttempt = controller.resolutionDelivery?.attempt
+                                print("MRV_AGENT_MONITOR_REPORT_APPLIED")
+                            }
+                            print("MRV_AGENT_RESIZE_APPLIED_OK \(targetLabel) pixels=cyan,magenta mapping=ok")
                         }
                         if monitor && requested && controller.guestDidNotApplyResolution && !unapplied {
                             guard !resize, full, controller.displaySize == originalFrame else { throw SessionError.cancelled }
@@ -1851,6 +1936,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 guard requested, unapplied == (full && !resize),
                                       controller.displaySize == (resize ? targetFrame : originalFrame),
                                       (!resize || resized),
+                                      (!differential || (sawQueue && appliedAttempt != nil &&
+                                                         appliedAttempt == controller.resolutionDelivery?.attempt)),
                                       !controller.guestDidNotApplyResolution else { throw SessionError.cancelled }
                                 print("MRV_AGENT_MONITOR_OFFLINE_OK")
                             }
@@ -2155,6 +2242,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Explicit test mode only. No .vv, credentials, network connection or guest input.
+    /// This integration-only probe opens and cancels the real local sheet.
+    /// It has no App operation host, session, file, connection or guest.
+    private func runMCPConfirmationProbe() {
+        let request = MCPActionRequest(kind: .setResolution, requestID: UUID(), sessionID: UUID(),
+                                       mode: .fixed, width: 1920, height: 1080)
+        let alert = MCPActionCoordinator.makeAlert(request, tab: 2, size: .init(width: 1920, height: 1080), language: .english)
+        guard alert.buttons.count == 2, alert.buttons[0].keyEquivalent == "\r",
+              alert.buttons[1].keyEquivalent.isEmpty, alert.informativeText.contains("1920×1080"),
+              alert.informativeText.contains(String(request.sessionID.uuidString.prefix(8))) else { Darwin.exit(1) }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 280),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "MCP Synthetic Confirmation"
+        window.orderFront(nil)
+        alert.beginSheetModal(for: window) { answer in
+            guard answer == .alertFirstButtonReturn else { Darwin.exit(1) }
+            print("MRV_MCP_APPKIT_CONFIRMATION_OK")
+            fflush(nil)
+            Darwin.exit(0)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard alert.window.sheetParent === window else { Darwin.exit(1) }
+            window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+            try? await Task.sleep(for: .seconds(3))
+            Darwin.exit(1)
+        }
+    }
+
+    private func runMCPSetupGuideProbe() {
+        do {
+            guard let path = Bundle.main.executableURL?.path,
+                  MCPSetupGuideView(language: .zhHant).guide.executablePath == path else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            let directory = try MCPSetupGuidePreview.capture()
+            removePortableRegistry()
+            print("MRV_MCP_SETUP_GUIDE_PREVIEWS=\(directory.path)")
+            print("MRV_MCP_SETUP_GUIDE_OK")
+            fflush(nil)
+            Darwin.exit(0)
+        } catch {
+            removePortableRegistry()
+            print("MRV_MCP_SETUP_GUIDE_FAILED")
+            fflush(nil)
+            Darwin.exit(1)
+        }
+    }
+
     private func runStartupSmokeTest() {
         Task { @MainActor in
             do {
@@ -2175,6 +2310,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     try await Task.sleep(for: .milliseconds(100))
                 }
+                // This probe owns its presentation from here. A retry scheduled by
+                // didFinishLaunching must not undo the intentional hide/minimize below.
+                windowPresentationTask?.cancel()
+                windowPresentationTask = nil
+                @MainActor func requireState(_ name: String, _ condition: @MainActor () -> Bool) async throws {
+                    let limit = ContinuousClock.now + .seconds(6)
+                    while !condition() {
+                        guard ContinuousClock.now < limit else {
+                            print("MRV_WINDOW_PROBE_TIMEOUT step=\(name) active=\(NSApp.isActive) hidden=\(NSApp.isHidden)")
+                            throw SessionError.engineUnavailable
+                        }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                }
+                // Test AppKit ordering independently of the unscriptable physical Finder/Dock.
+                guard let main = NSApp.windows.first(where: {
+                    AppWindowPresenter.isWorkspaceWindow($0) && $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized
+                }) else {
+                    throw SessionError.engineUnavailable
+                }
+                let auxiliary = NSWindow(contentRect:NSRect(x:0,y:0,width:280,height:150),
+                                         styleMask:[.titled,.closable],backing:.buffered,defer:false)
+                auxiliary.isReleasedWhenClosed = false
+                auxiliary.makeKeyAndOrderFront(nil)
+                try await requireState("auxiliary-before-minimize") { auxiliary.isVisible }
+                main.miniaturize(nil)
+                try await requireState("minimize") { main.isMiniaturized }
+                let outcome = AppWindowPresenter.present(application:NSApp,keeping:main)
+                guard outcome.keptWindow === main else {
+                    print("MRV_WINDOW_PROBE_FAILED step=retained-window candidateCount=\(outcome.windowCount) action=\(outcome.action) listed=\(AppWindowPresenter.listedWindows(NSApp).contains { $0 === main }) marked=\(AppWindowPresenter.isWorkspaceWindow(main)) mini=\(main.isMiniaturized) panel=\(main is NSPanel)")
+                    throw SessionError.engineUnavailable
+                }
+                try await requireState("restore-minimized") { main.isVisible && !main.isMiniaturized }
+                try await requireState("auxiliary-preserved") { auxiliary.isVisible }
+                try await requireState("unique-workspace") {
+                    AppWindowPresenter.listedWindows(NSApp).filter(AppWindowPresenter.isWorkspaceWindow).count == 1
+                }
+                auxiliary.close()
+                // Activation is asynchronous. Hiding immediately after a restore
+                // races its pending foreground request, hiding and revealing in one turn.
+                try await requireState("foreground-before-hide") { NSApp.isActive && main.isKeyWindow }
+                NSApp.hide(nil)
+                try await requireState("hide") { NSApp.isHidden }
+                let revealed = AppWindowPresenter.present(application:NSApp, keeping:main)
+                guard revealed.keptWindow === main else {
+                    print("MRV_WINDOW_PROBE_FAILED step=retained-hidden-window candidateCount=\(revealed.windowCount) action=\(revealed.action)")
+                    throw SessionError.engineUnavailable
+                }
+                try await requireState("restore-hidden") { !NSApp.isHidden && main.isVisible }
+                print("MRV_PRESENTATION_REUSES_WORKSPACE_OK minimized=1 hidden=1")
                 // No live sessions or GPU work in this startup-only probe.
                 // Verify the actual native admission/drain/restart mechanism.
                 guard CSMain.shared.mrvVerifyWorkerLifecycle() else {
@@ -2214,15 +2399,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        if !isIntegrationProbe { model.mcpActions.contextWillChange() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        model.stopMCPDiagnostics()
         windowPresentationTask?.cancel()
         removePortableRegistry()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         guard probeLaunch == .normal else { return false }
-        presentMainWindowWhenReady()
-        return true
+        requestDocumentWindow()
+        return false // Reopen handled by the unique workspace scene.
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -2233,6 +2423,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Finder 開檔可能早於 scene、解除最小化或應用程式 activation 完成。
     /// 一次明確使用者操作只允許短暫、有上限的重試；已取得前景立即停止。
+    private func requestDocumentWindow() {
+        documentDeadline = .now + .seconds(10)
+        requestedScene = false
+        if launchFinished { presentMainWindowWhenReady() }
+    }
+
+    private var documentPending: Bool {
+        guard let deadline = documentDeadline else { return false }
+        return .now <= deadline
+    }
+
+    func workspaceAttached(_ window: NSWindow) {
+        // Marker insertions also happen during ordinary layout. Never activate for those.
+        guard launchFinished, documentPending, AppWindowPresenter.isWorkspaceWindow(window) else { return }
+        presentMainWindowWhenReady()
+    }
+
     private func presentMainWindowWhenReady() {
         windowPresentationTask?.cancel()
         let presented = presentAndRememberMainWindow()
@@ -2244,7 +2451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 // Do not raise again if the asynchronous activation already succeeded.
-                if self.isRememberedMainWindowPresented() { return }
+                if self.isRememberedMainWindowPresented() { self.documentDeadline = nil; return }
                 if self.presentAndRememberMainWindow() { return }
             }
         }
@@ -2280,10 +2487,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func presentAndRememberMainWindow() -> Bool {
+        if documentPending, !requestedScene,
+           !AppWindowPresenter.listedWindows(NSApp).contains(where: AppWindowPresenter.isWorkspaceWindow),
+           let openWorkspace {
+            requestedScene = true
+            openWorkspace()
+        }
         let outcome = AppWindowPresenter.present(application: NSApp, keeping: keptMainWindow)
-        keptMainWindow = outcome.keptWindow
+        if let kept = outcome.keptWindow { keptMainWindow = kept }
         logWindowOutcome(outcome)
-        return isRememberedMainWindowPresented()
+        let presented = isRememberedMainWindowPresented()
+        if presented { documentDeadline = nil }
+        return presented
     }
 
     private func logWindowOutcome(_ outcome: WindowPresentationOutcome) {
@@ -2307,16 +2522,55 @@ struct WindowPresentationOutcome {
 /// 把主視窗叫到前景。雙擊 `.vv` 時 Finder 仍可能保持 active。
 @MainActor
 enum AppWindowPresenter {
+    // SwiftUI/AppKit can temporarily detach the content tree during miniaturization.
+    // Only the marker in the actual main scene is allowed to register a window.
+    // A weak table does not extend a closed window's or its renderer's lifetime.
+    @MainActor private final class WorkspaceRegistry: NSObject {
+        let windows = NSHashTable<NSWindow>.weakObjects()
+        override init() {
+            super.init()
+            NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
+                                                   name: NSWindow.willCloseNotification, object: nil)
+        }
+        @objc private func windowClosed(_ note: Notification) {
+            if let window = note.object as? NSWindow { windows.remove(window) }
+        }
+    }
+    private static let registry = WorkspaceRegistry()
+    private static var workspaces: NSHashTable<NSWindow> { registry.windows }
+    static func recordWorkspace(_ window: NSWindow) {
+        // A marker attaches before SwiftUI necessarily finishes setting the window style.
+        // canBecomeMain and visibility are presentation state, not workspace identity.
+        guard !(window is NSPanel) else { return }
+        workspaces.add(window)
+    }
+
+    static func listedWindows(_ application: NSApplication, restoringHidden: Bool = false) -> [NSWindow] {
+        var windows = application.windows
+        // A minimized workspace can be owned by the Dock and absent from the
+        // application's ordered snapshot. Never resurrect a closed window.
+        for window in workspaces.allObjects where (window.isMiniaturized || application.isHidden || restoringHidden) &&
+            !windows.contains(where: { $0 === window }) {
+            windows.append(window)
+        }
+        return windows
+    }
+
     @discardableResult
     static func present(
         application: NSApplication,
         keeping keptWindow: NSWindow?
     ) -> WindowPresentationOutcome {
-        let windows = application.windows
+        // A hidden application may expose no ordered/visible windows. Restoring
+        // visibility must not depend on finding an already-visible candidate.
+        let wasHidden = application.isHidden
+        if wasHidden { application.unhideWithoutActivation() }
+        let windows = listedWindows(application, restoringHidden: wasHidden)
         let candidates = windows.map(candidate(from:))
         let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         let action = WindowPresentationPolicy.action(for: candidates, rememberedIndex: rememberedIndex)
-        activate(application)
+        if case .none = action { /* Activation alone only raises the Dock icon. */ }
+        else { activate(application) }
         switch action {
         case .none:
             break
@@ -2338,7 +2592,7 @@ enum AppWindowPresenter {
         application: NSApplication,
         keeping keptWindow: NSWindow?
     ) -> WindowPresentationOutcome {
-        let windows = application.windows
+        let windows = listedWindows(application)
         let candidates = windows.map(candidate(from:))
         let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         return closeExtraMainWindows(
@@ -2386,25 +2640,28 @@ enum AppWindowPresenter {
     }
 
     static func isWorkspaceWindow(_ window: NSWindow) -> Bool {
+        if workspaces.contains(window) { return true }
         func containsMarker(_ view: NSView) -> Bool {
             view is MainWorkspaceWindowMarkerView || view.subviews.contains(where: containsMarker)
         }
-        return window.contentView.map { containsMarker($0) } ?? false
+        guard !(window is NSPanel), window.contentView.map({ containsMarker($0) }) == true else { return false }
+        recordWorkspace(window)
+        return true
     }
 
     private static func candidate(from window: NSWindow) -> WindowPresentationCandidate {
-        WindowPresentationCandidate(
-            canBecomeMain: window.canBecomeMain && isWorkspaceWindow(window),
+        let workspace = isWorkspaceWindow(window)
+        return WindowPresentationCandidate(
+            canBecomeMain: workspace,
             isVisible: window.isVisible,
             isMiniaturized: window.isMiniaturized,
-            isPanel: window is NSPanel
-                || window.styleMask.contains(.utilityWindow)
-                || window.styleMask.contains(.nonactivatingPanel)
+            isPanel: window is NSPanel || (!workspace && (window.styleMask.contains(.utilityWindow)
+                || window.styleMask.contains(.nonactivatingPanel)))
         )
     }
 
     private static func activate(_ application: NSApplication) {
-        if application.isHidden { application.unhide(nil) }
+        if application.isHidden { application.unhideWithoutActivation() }
         guard !application.isActive else { return }
         // macOS 14+ activation is cooperative/asynchronous. Keep the existing
         // compatibility request as fallback for an explicit user open action.

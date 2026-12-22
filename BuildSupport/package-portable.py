@@ -748,6 +748,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="打包可攜、未公證的 macOS DMG")
     parser.add_argument("--skip-build", action="store_true", help="重用 build/package 裡的 Release App")
     parser.add_argument("--app", type=Path, help="直接處理既有 .app（仍會複製後改寫）")
+    parser.add_argument("--guest-source-commit", help="Exact revision when packaging an exported immutable checkout")
     return parser.parse_args()
 
 
@@ -774,6 +775,17 @@ def main() -> int:
         shutil.rmtree(work_app)
     work_app.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source_app, work_app, symlinks=True)
+
+    package_kits = [sys.executable,str(ROOT/"BuildSupport/package-guest-repair.py"),"--output",str(dist_dir)]
+    if args.guest_source_commit:
+        package_kits += ["--source-commit",args.guest_source_commit]
+    run(package_kits)
+    resources = work_app/"Contents/Resources"
+    resources.mkdir(parents=True,exist_ok=True)
+    for platform in ("Windows-x64","Kali-X11"):
+        name = f"MacRemoteViewer-GuestRepair-{platform}.zip"
+        shutil.copy2(dist_dir/name,resources/name)
+        shutil.copy2(dist_dir/(name+".sha256"),resources/(name+".sha256"))
 
     origins = bundle_into(work_app)
     verify_no_host_paths(work_app)

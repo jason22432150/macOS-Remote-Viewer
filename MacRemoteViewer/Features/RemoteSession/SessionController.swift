@@ -7,6 +7,44 @@ import Observation
 @Observable
 public final class SessionController: SpiceEngineDelegate, Identifiable {
     public let sessionID: String
+    // Never reuse the existing session/profile ID for external diagnostics.
+    @ObservationIgnored private var mcpID = UUID()
+    @ObservationIgnored private var mcpManualRetry: RemoteFrame?
+
+    var mcpObservation: MCPSessionObservation {
+        let phase: MCPSessionObservation.Phase
+        let failure: MCPSessionObservation.Failure?
+        switch state {
+        case .idle: phase = .idle; failure = nil
+        case .parsing, .connecting: phase = .connecting; failure = nil
+        case .connected: phase = .connected; failure = nil
+        case .disconnecting: phase = .disconnecting; failure = nil
+        case .disconnected: phase = .disconnected; failure = nil
+        case .failed(let error):
+            phase = .failed
+            // Ignore associated payloads, even if supplied by a trusted engine.
+            switch error {
+            case .network: failure = .network
+            case .tls: failure = .tls
+            case .authenticationRejected: failure = .authentication
+            case .displayTimeout: failure = .displayTimeout
+            case .engineUnavailable: failure = .engine
+            default: failure = .other
+            }
+        }
+        let resize: MCPSessionObservation.Resize = switch resolutionPreference {
+        case .matchWindow: .matchWindow
+        case .preset: .preset
+        case .keepGuest: .keepGuest
+        }
+        return .init(id: mcpID, phase: phase,
+                     firstFrame: phase != .connected ? .notApplicable : hasRenderedFrame ? .rendered : firstFrameDelayed ? .delayed : .waiting,
+                     agent: !agent.isConnected ? .disconnected : agent.supportsMonitorsConfig ? .monitorsSupported : .monitorsUnsupported,
+                     retry: guestDidNotApplyResolution ? .exhausted : resolutionRetryTask != nil ? .scheduled : .notPending,
+                     resize: resize, requested: MCPDimensions(lastSentResolution), reported: MCPDimensions(displaySize),
+                     retryCount: resolutionRetryCount, firstFrameMilliseconds: firstFrameMilliseconds, failure: failure,
+                     resolutionDelivery: MCPResolutionDelivery(resolutionDelivery))
+    }
     /// `sessionID` 建立後不變，可供 `ForEach` 在非 MainActor 讀取。
     nonisolated public var id: String { sessionID }
     public private(set) var state: SessionState = .idle
@@ -46,6 +84,9 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     @ObservationIgnored private var pendingViewportSize: CGSize?
     // Diagnostic history only; never drives retry or layout decisions.
     @ObservationIgnored public private(set) var lastSentResolution: RemoteFrame?
+    public private(set) var connectionGeneration = UUID()
+    @ObservationIgnored private(set) var resolutionDelivery: ResolutionDeliveryReport?
+    @ObservationIgnored private var resolutionReceiptID: UUID?
     @ObservationIgnored private var lastRequestedFrame: RemoteFrame?
     @ObservationIgnored private var resolutionTask: Task<Void, Never>?
     @ObservationIgnored private var resolutionRetryTask: Task<Void, Never>?
@@ -82,12 +123,15 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
 
     public func open(_ profile: ConnectionProfile) {
         cancel()
+        mcpID = UUID()
+        mcpManualRetry = nil
         self.profile = SessionPresentationProfile(profile)
         pendingSourceIdentity = profile.deleteSourceFile ? profile.sourceIdentity : nil
         didCleanupSource = false
         cleanupResult = .skipped
         agent = AgentCapabilities()
         lastSentResolution = nil
+        resetDeliveryReport()
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -114,6 +158,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     }
 
     public func cancel() {
+        connectionGeneration = UUID()
         pendingSourceIdentity = nil
         resetResolutionSync()
         switch state {
@@ -126,6 +171,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         engine.disconnect()
         agent = AgentCapabilities()
         lastSentResolution = nil
+        resetDeliveryReport()
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -180,7 +226,9 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     /// 設定頁變更解析度策略時立刻套用；重設 lastRequested 以免被去重擋下。
     public func applyResolutionPreference(_ preference: GuestResolutionPreference) {
         guard resolutionPreference != preference else { return }
+        resetDeliveryReport()
         resolutionPreference = preference
+        resetDeliveryReport()
         engine.clearPendingResolution()
         lastRequestedFrame = nil
         resolutionRetryCount = 0
@@ -188,6 +236,55 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         resolutionRetryTask?.cancel()
         resolutionRetryTask = nil
         flushResolutionIfNeeded()
+    }
+
+    /// The App uses the same aligned dimensions for the confirmation and the
+    /// actual operation. A viewport change between them requires a new prompt.
+    func mcpTarget(for preference: GuestResolutionPreference) -> RemoteFrame? {
+        guard let frame = GuestResolutionPolicy.targetFrame(preference: preference, windowSize: pendingViewportSize),
+              frame.width * frame.height <= 3840 * 2160 else { return nil }
+        return frame
+    }
+
+    func mcpRetryResolution() -> MCPActionOutcome {
+        guard state == .connected else { return .init(code: .staleTarget) }
+        guard agent.isConnected, agent.supportsMonitorsConfig else { return .init(code: .agentUnavailable) }
+        guard let reported = displaySize, let frame = mcpTarget(for: resolutionPreference),
+              frame == lastSentResolution else { return .init(code: .noTarget) }
+        func result(_ code: MCPActionCode) -> MCPActionOutcome {
+            .init(code: code, requested: MCPDimensions(frame), reported: MCPDimensions(reported))
+        }
+        if reported == frame { return result(.alreadyMatched) }
+        guard frame == lastRequestedFrame else { return result(.noTarget) }
+        guard resolutionRetryTask == nil, mcpManualRetry != frame else { return result(.retryInProgress) }
+        mcpManualRetry = frame
+        // Do not clear or restart the normal retry budget. This is one send for
+        // this unapplied target, not a new automatic resize workflow.
+        submitResolution(frame, attempt: (resolutionDelivery?.attempt ?? (resolutionRetryCount + 1)) + 1)
+        return result(.submitted)
+    }
+
+    func mcpSetResolution(_ preference: GuestResolutionPreference, expected: RemoteFrame) -> MCPActionOutcome {
+        guard state == .connected else { return .init(code: .staleTarget) }
+        guard agent.isConnected, agent.supportsMonitorsConfig else { return .init(code: .agentUnavailable) }
+        guard let reported = displaySize else { return .init(code: .noTarget) }
+        guard mcpTarget(for: preference) == expected else { return .init(code: .staleTarget) }
+        func result(_ code: MCPActionCode) -> MCPActionOutcome {
+            .init(code: code, requested: MCPDimensions(expected), reported: MCPDimensions(reported))
+        }
+        if reported != expected && lastRequestedFrame == expected && resolutionRetryTask != nil {
+            return result(.retryInProgress)
+        }
+        if resolutionPreference != preference {
+            // Session-local only. Never write the App's saved preferences or
+            // touch the other controllers in the workspace.
+            applyResolutionPreference(preference)
+        } else if reported != expected {
+            guard lastRequestedFrame != expected else { return result(.retryInProgress) }
+            flushResolutionIfNeeded()
+        }
+        if reported == expected { return result(.alreadyMatched) }
+        return result(lastSentResolution == expected ? .submitted : .noTarget)
     }
 
     public func setClipboardSharingEnabled(_ enabled: Bool) {
@@ -222,6 +319,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         displayTask = nil
         agent = AgentCapabilities()
         lastSentResolution = nil
+        resetDeliveryReport()
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -242,6 +340,10 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         displayTask?.cancel()
         displayTask = nil
         displaySize = frame
+        if resolutionDelivery?.frame == frame {
+            resolutionDelivery?.stage = .guestReportedTarget
+        }
+        if frame == mcpManualRetry { mcpManualRetry = nil }
         scheduleFirstFrameWarningIfNeeded()
         if frame == lastRequestedFrame {
             engine.clearPendingResolution()
@@ -261,7 +363,9 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
 
     public func engineDidLoseDisplay() {
         guard state == .connecting || state == .connected else { return }
+        mcpManualRetry = nil
         lastSentResolution = nil
+        resetDeliveryReport()
         displaySize = nil
         resetFrameObservation()
         engine.clearPendingResolution()
@@ -356,6 +460,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         state = .failed(error.sanitizedForRetention)
         agent = AgentCapabilities()
         lastSentResolution = nil
+        resetDeliveryReport()
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -392,6 +497,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         ) else { return }
         // Cancel an obsolete target even when the new target already matches the guest.
         if let previous = lastRequestedFrame, previous != frame {
+            resetDeliveryReport()
             engine.clearPendingResolution()
             resolutionRetryTask?.cancel()
             resolutionRetryTask = nil
@@ -411,7 +517,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         lastSentResolution = frame
         lastRequestedFrame = frame
         diagnostics.info("guest-resolution \(frame.width)x\(frame.height)")
-        engine.requestResolution(CGSize(width: frame.width, height: frame.height))
+        submitResolution(frame, attempt: 1)
         scheduleResolutionRetry()
     }
 
@@ -441,9 +547,33 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
                     return
                 }
                 self.resolutionRetryCount += 1
-                self.engine.requestResolution(CGSize(width: requested.width, height: requested.height))
+                self.submitResolution(requested, attempt: self.resolutionRetryCount + 1)
             }
         }
+    }
+
+    private func submitResolution(_ frame: RemoteFrame, attempt: Int) {
+        let id = UUID()
+        resolutionReceiptID = id
+        resolutionDelivery = .init(frame: frame, attempt: attempt)
+        engine.requestResolution(CGSize(width: frame.width, height: frame.height)) { [weak self] receipt in
+            guard let self, self.resolutionReceiptID == id,
+                  var current = self.resolutionDelivery, current.frame == frame else { return }
+            current.receipt = receipt
+            if current.stage != .guestReportedTarget {
+                switch receipt.outcome {
+                case .waitingDisplay: current.stage = .waitingDisplay
+                case .queued: current.stage = .queued
+                case .rejected: current.stage = .rejected
+                }
+            }
+            self.resolutionDelivery = current
+        }
+    }
+
+    private func resetDeliveryReport() {
+        resolutionReceiptID = nil
+        resolutionDelivery = nil
     }
 
     private func resetResolutionSync() {

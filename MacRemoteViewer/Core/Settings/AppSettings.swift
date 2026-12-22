@@ -10,6 +10,9 @@ public final class AppSettings {
         didSet {
             let resolutionChanged = oldValue.resolutionPreference != preferences.resolutionPreference
             persist()
+            if oldValue.mcpDiagnosticsEnabled != preferences.mcpDiagnosticsEnabled {
+                onMCPDiagnosticsChange?()
+            }
             if resolutionChanged {
                 onChange?()
             }
@@ -19,6 +22,7 @@ public final class AppSettings {
     public let fileLog: FileLogSink
     private let store: any PreferencesStoring
     private let logger = Logger(subsystem: "local.MacRemoteViewer", category: "settings")
+    var onMCPDiagnosticsChange: (@MainActor () -> Void)?
     public var onChange: (@MainActor () -> Void)?
 
     public init(

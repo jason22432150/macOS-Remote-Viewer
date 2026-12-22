@@ -33,6 +33,16 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case noGuestAgent
     case cannotAdjustResolution
     case guestDidNotApplyResolution
+    case resolutionDelivery
+    case resolutionLocalOnly
+    case resolutionWaitingDisplay
+    case resolutionQueued
+    case resolutionLocalRejected
+    case resolutionGuestReportedTarget
+    case resolutionMissingMain
+    case resolutionAgentAtDispatchDisconnected
+    case resolutionQueueRejected
+    case resolutionDeliveryUnconfirmed
     case clipboardUnavailable
     case ignoredFields
     case ignoredFieldCount
@@ -49,6 +59,30 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsConnectionFile
     case settingsDisplay
     case settingsDiagnostics
+    case localMCPDiagnostics
+    case localMCPDiagnosticsHelp
+    case localMCPDiagnosticsUnavailable
+    case mcpGuideTitle
+    case mcpGuideIntro
+    case mcpGuideClient
+    case mcpGuideCodexSteps
+    case mcpGuideCursorSteps
+    case mcpGuideClaudeSteps
+    case mcpGuidePrivacy
+    case mcpGuideCopy
+    case mcpGuideCopied
+    case mcpGuideFull
+    case mcpGuideOfficial
+    case mcpOperations
+    case mcpOperationsHelp
+    case mcpApproveTitle
+    case mcpApproveTarget
+    case mcpApproveFixed
+    case mcpApproveMatch
+    case mcpApproveDisconnect
+    case mcpApproveReconnect
+    case mcpApproveCancel
+    case mcpApproveAllow
     case scrollDirection
     case scrollNatural
     case horizontalScrollCompatibility
@@ -149,7 +183,7 @@ public enum L10n {
         .keyboardOff: "關閉",
         .keyboardModeHelp: "Windows／Linux：僅將 ⌘C、⌘V 轉為 Ctrl+C、Ctrl+V；macOS／關閉：原樣傳送。此設定不會開啟剪貼簿共享。",
         .resolutionDetails: "解析度診斷",
-        .resolutionRequest: "最近送出的尺寸",
+        .resolutionRequest: "最近要求的尺寸",
         .resolutionActual: "遠端回報尺寸",
         .agentDisconnected: "Guest Agent：未連線",
         .agentSupportsMonitors: "Guest Agent：已連線，支援調整解析度",
@@ -184,7 +218,17 @@ public enum L10n {
         .statusRemoteIP: "遠端 IP：%@",
         .noGuestAgent: "無 guest agent",
         .cannotAdjustResolution: "無法自動調整解析度",
-        .guestDidNotApplyResolution: "遠端未套用解析度",
+        .guestDidNotApplyResolution: "遠端未回報要求的解析度",
+        .resolutionDelivery: "送出狀態",
+        .resolutionLocalOnly: "App 已要求，尚無本機送出回報",
+        .resolutionWaitingDisplay: "等待 Display channel",
+        .resolutionQueued: "已排入本機 SPICE 佇列；不表示遠端已收到",
+        .resolutionLocalRejected: "本機沒有排入傳送佇列",
+        .resolutionGuestReportedTarget: "遠端已回報與目標相同的尺寸",
+        .resolutionMissingMain: "Main channel 尚未就緒",
+        .resolutionAgentAtDispatchDisconnected: "送出時 Guest Agent 未連線",
+        .resolutionQueueRejected: "Spice-GTK 拒絕排入佇列",
+        .resolutionDeliveryUnconfirmed: "解析度送出未確認",
         .clipboardUnavailable: "剪貼簿不可用",
         .ignoredFields: "忽略未支援欄位：%@",
         .ignoredFieldCount: "忽略 %@ 個未支援欄位",
@@ -201,6 +245,30 @@ public enum L10n {
         .settingsConnectionFile: "連線檔",
         .settingsDisplay: "畫面",
         .settingsDiagnostics: "診斷",
+        .mcpGuideTitle: "MCP 安裝教學",
+        .mcpGuideIntro: "先在上方開啟「本機 MCP 診斷」。請用同一台 Mac、同一使用者的本機 AI 客戶端。唯讀診斷不需要操作權限。",
+        .mcpGuideClient: "AI 客戶端",
+        .mcpGuideCodexSteps: "CLI 與 TOML 擇一。設定後重開本機 Codex，用 codex mcp list 確認登記，再呼叫 get_app_info 和 list_sessions。",
+        .mcpGuideCursorSteps: "將 JSON 合併到本機全域或專案設定，保留其他伺服器。重新載入本機 Cursor，再呼叫 get_app_info 和 list_sessions。",
+        .mcpGuideClaudeSteps: "Claude Code：在本機專案執行指令，重開後用 /mcp。Claude Desktop：合併 JSON，完整退出再開。接著呼叫 get_app_info 和 list_sessions。",
+        .mcpGuidePrivacy: "這裡不會改寫設定。複製會更新本機剪貼簿；若正在共享剪貼簿，遠端也可能收到。AI 客戶端可能將診斷結果傳給模型服務。",
+        .mcpGuideCopy: "複製",
+        .mcpGuideCopied: "已複製",
+        .mcpGuideFull: "完整教學",
+        .mcpGuideOfficial: "%@ 官方文件",
+        .mcpOperations: "允許 MCP 操作",
+        .mcpOperationsHelp: "只對本次 App 執行有效。只允許目前前景分頁；變更解析度、中斷與重連要在此 App 逐次確認。",
+        .mcpApproveTitle: "允許這項 MCP 操作？",
+        .mcpApproveTarget: "目前選取的第 %@ 個分頁（工作階段 %@）",
+        .mcpApproveFixed: "只把此工作階段的解析度改為固定 %@。遠端系統仍可能不套用。",
+        .mcpApproveMatch: "切換此工作階段為配合視窗，目前將要求 %@。遠端系統仍可能不套用。",
+        .mcpApproveDisconnect: "只中斷此分頁的連線，保留分頁。不會關閉或重啟遠端 VM。",
+        .mcpApproveReconnect: "開啟檔案選擇器，讓你手動選新的 .vv。不會重用舊票證或自動重連。",
+        .mcpApproveCancel: "取消",
+        .mcpApproveAllow: "允許這一次",
+        .localMCPDiagnostics: "本機 MCP 診斷",
+        .localMCPDiagnosticsHelp: "只讓同一個 macOS 使用者的 MCP 程式讀取工作階段狀態與近期事件。關閉後立即停止分享。不含帳密、主機位址、剪貼簿、畫面或原始日誌。",
+        .localMCPDiagnosticsUnavailable: "無法啟動本機診斷。確認沒有其他 App 執行個體後，關閉此選項再重開。",
         .scrollDirection: "滾輪方向",
         .scrollNatural: "與系統相同",
         .horizontalScrollCompatibility: "水平滾輪相容模式",
@@ -222,7 +290,7 @@ public enum L10n {
         .deleteVVAfterConnect: "成功連線後刪除 .vv 檔案",
         .deleteVVAfterConnectHelp: "只在連線成功且 .vv 明確要求 delete-this-file 時刪除。關閉可保留所有連線檔。",
         .matchResolutionToWindow: "依目前視窗大小調整遠端解析度",
-        .matchResolutionToWindowHelp: "需要 guest 的 spice-vdagent。Windows 的 QXL 驅動通常會立刻改解析度。Linux（尤其 Kali 預設 XFCE）往往只更新可用模式、桌面不套用；App 會自動重試數次，仍未套用時 status bar 會提示，畫面改為本機縮放。可在 guest 執行 xrandr --output Virtual-1 --auto，或改選常用解析度。",
+        .matchResolutionToWindowHelp: "需要 Guest 的 SPICE Agent 及支援的顯示驅動。如果 Kali／Xfce（QXL、X11）已列出新首選模式，卻沒有套用，可在 Guest 執行 xrandr --output Virtual-1 --preferred（先確認輸出名稱）。未套用時 App 會提示，並保留本機縮放。",
         .commonResolutions: "常用解析度",
         .nativeDisplayPixels: "使用 Retina 原生像素",
         .nativeDisplayPixelsHelp: "只在視窗大小同步模式生效。Retina 2× 可能增加約四倍畫面像素，耗用更多頻寬與 GPU 資源。",
@@ -299,7 +367,17 @@ public enum L10n {
         .statusRemoteIP: "Remote IP: %@",
         .noGuestAgent: "No guest agent",
         .cannotAdjustResolution: "Cannot resize guest display",
-        .guestDidNotApplyResolution: "Guest did not apply resolution",
+        .guestDidNotApplyResolution: "Guest did not report the requested size",
+        .resolutionDelivery: "Delivery status",
+        .resolutionLocalOnly: "Requested by App; no local dispatch receipt",
+        .resolutionWaitingDisplay: "Waiting for the display channel",
+        .resolutionQueued: "Queued by local SPICE; delivery to the guest is not confirmed",
+        .resolutionLocalRejected: "Not queued by local SPICE",
+        .resolutionGuestReportedTarget: "Guest reported the target size",
+        .resolutionMissingMain: "Main channel unavailable",
+        .resolutionAgentAtDispatchDisconnected: "Guest Agent disconnected at dispatch",
+        .resolutionQueueRejected: "Spice-GTK declined to queue",
+        .resolutionDeliveryUnconfirmed: "Resolution dispatch unconfirmed",
         .clipboardUnavailable: "Clipboard unavailable",
         .ignoredFields: "Ignoring unsupported fields: %@",
         .ignoredFieldCount: "Ignoring %@ unsupported fields",
@@ -316,6 +394,30 @@ public enum L10n {
         .settingsConnectionFile: "Connection file",
         .settingsDisplay: "Display",
         .settingsDiagnostics: "Diagnostics",
+        .mcpGuideTitle: "MCP Setup Guide",
+        .mcpGuideIntro: "Enable Local MCP Diagnostics above. Use your local AI client on the same Mac as the same user. Read-only diagnostics do not need operation permissions.",
+        .mcpGuideClient: "AI Client",
+        .mcpGuideCodexSteps: "Choose CLI or TOML. Restart local Codex, run codex mcp list to confirm registration, then call get_app_info and list_sessions.",
+        .mcpGuideCursorSteps: "Merge the JSON into local global or project config without replacing other servers. Reload the local Cursor window, then call get_app_info and list_sessions.",
+        .mcpGuideClaudeSteps: "Claude Code: run the command in your local project, restart and check /mcp. Claude Desktop: merge the JSON and fully quit and reopen. Then call get_app_info and list_sessions.",
+        .mcpGuidePrivacy: "Copy does not edit settings. It updates the Mac clipboard, which may be shared with a connected guest. Your AI client may send diagnostic results to its model provider.",
+        .mcpGuideCopy: "Copy",
+        .mcpGuideCopied: "Copied",
+        .mcpGuideFull: "Full guide",
+        .mcpGuideOfficial: "%@ docs",
+        .mcpOperations: "Allow MCP Operations",
+        .mcpOperationsHelp: "Applies only until this App quits. Only the current foreground tab is eligible. Resize changes, disconnect and reconnect each require confirmation in this App.",
+        .mcpApproveTitle: "Allow this MCP operation?",
+        .mcpApproveTarget: "Current tab %@ (session %@)",
+        .mcpApproveFixed: "Request a fixed %@ resolution for this session only. The guest may not apply it.",
+        .mcpApproveMatch: "Match the window for this session, currently %@. The guest may not apply it.",
+        .mcpApproveDisconnect: "Disconnect this tab only and keep the tab. The remote VM will not be shut down or restarted.",
+        .mcpApproveReconnect: "Open a picker for you to choose a fresh .vv. Earlier tickets are never reused, and no reconnect happens automatically.",
+        .mcpApproveCancel: "Cancel",
+        .mcpApproveAllow: "Allow Once",
+        .localMCPDiagnostics: "Local MCP Diagnostics",
+        .localMCPDiagnosticsHelp: "Allow MCP clients under your macOS user to read session status and recent events. Turning it off stops sharing. No credentials, host addresses, clipboard, screenshots, or raw logs.",
+        .localMCPDiagnosticsUnavailable: "Cannot start local diagnostics. Check for another App instance, then turn the setting off and back on.",
         .scrollDirection: "Scroll wheel direction",
         .scrollNatural: "Match system",
         .horizontalScrollCompatibility: "Horizontal scroll compatibility",
@@ -337,7 +439,7 @@ public enum L10n {
         .deleteVVAfterConnect: "Delete the .vv file after a successful connection",
         .deleteVVAfterConnectHelp: "Deletes the file only after a successful connection and when .vv explicitly requests delete-this-file. Turn off to keep all files.",
         .matchResolutionToWindow: "Match guest resolution to the current window size",
-        .matchResolutionToWindowHelp: "Requires spice-vdagent. Windows QXL usually applies the new size immediately. Linux desktops (especially Kali’s default XFCE) often ignore it; the app retries a few times, then shows a status-bar hint and scales locally. In the guest, run xrandr --output Virtual-1 --auto, or pick a preset resolution.",
+        .matchResolutionToWindowHelp: "Requires a guest SPICE agent and a supported display driver. If Kali/Xfce (QXL, X11) lists the requested size as preferred but does not apply it, run xrandr --output Virtual-1 --preferred in the guest after checking the output name. When the guest size does not match, the app shows a hint and continues local scaling.",
         .commonResolutions: "Common resolutions",
         .nativeDisplayPixels: "Use native Retina pixels",
         .nativeDisplayPixelsHelp: "Applies only when matching the window size. Retina 2× may quadruple framebuffer pixels and increase bandwidth and GPU use.",

@@ -10,10 +10,23 @@ extension UTType {
 @Observable
 final class AppModel {
     var welcomeError: SessionError?
+    var qxlPanel: QXLPanel?
+    private(set) var qxlSessions: [String: QXLBinding] = [:]
+    func openQXL(profile:ConnectionProfile, uuid:UUID, platform:DisplayRepairPlatform, api:QXLManagement) {
+        workspace.open(profile)
+        guard let session, session.sessionID == profile.sessionID else { return }
+        qxlSessions[profile.sessionID] = QXLBinding(sessionID:profile.sessionID,
+            generation:session.connectionGeneration,vmUUID:uuid,platform:platform,api:api)
+    }
     let settings: AppSettings
     let workspace: SessionWorkspace
 
     let importer = VVFileImporter()
+    private(set) var mcpDiagnosticsRunning = false
+    @ObservationIgnored lazy var mcpActions = MCPActionCoordinator(model: self)
+    @ObservationIgnored private var mcpPublisher: MCPDiagnosticsSocket?
+    @ObservationIgnored private var mcpSampling: Task<Void, Never>?
+    @ObservationIgnored private var mcpJournal = MCPDiagnosticsJournal()
     @ObservationIgnored private var importTask: Task<Void, Never>?
 
     var session: SessionController? { workspace.selectedSession }
@@ -72,7 +85,9 @@ final class AppModel {
                 return (profiles, lastError)
             }.value
             guard let self else { return }
+            if !result.0.isEmpty { self.mcpActions.contextWillChange() }
             self.workspace.open(result.0)
+            self.publishMCPSnapshot()
             self.welcomeError = result.1
         }
     }
@@ -99,15 +114,67 @@ final class AppModel {
     }
 
     func selectSession(_ sessionID: String) {
+        if workspace.selectedSessionID != sessionID { mcpActions.contextWillChange() }
         workspace.select(sessionID)
     }
 
     func closeSession() {
+        if let id = selectedSessionID { qxlSessions[id] = nil }
+        mcpActions.contextWillChange()
         workspace.closeSelected()
+        publishMCPSnapshot()
     }
 
     func closeSession(_ sessionID: String) {
+        qxlSessions[sessionID] = nil
+        if workspace.selectedSessionID == sessionID { mcpActions.contextWillChange() }
         workspace.close(sessionID)
+        publishMCPSnapshot()
+    }
+
+    /// Only the regular App launch attaches this observer. --mcp never
+    /// constructs an AppModel, and test probes never share their sessions.
+    func activateMCPSettings() {
+        settings.onMCPDiagnosticsChange = { [weak self] in self?.syncMCPDiagnostics() }
+        syncMCPDiagnostics()
+    }
+
+    func stopMCPDiagnostics() {
+        mcpActions.disable()
+        mcpSampling?.cancel()
+        mcpSampling = nil
+        mcpPublisher?.stop()
+        mcpPublisher = nil
+        mcpJournal = MCPDiagnosticsJournal()
+        mcpDiagnosticsRunning = false
+    }
+
+    private func syncMCPDiagnostics() {
+        guard settings.preferences.mcpDiagnosticsEnabled else {
+            stopMCPDiagnostics()
+            return
+        }
+        guard mcpPublisher == nil else { return }
+        mcpPublisher = try? MCPDiagnosticsSocket()
+        guard mcpPublisher != nil else { return }
+        mcpDiagnosticsRunning = true
+        publishMCPSnapshot()
+        mcpSampling = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.publishMCPSnapshot()
+            }
+        }
+    }
+
+    func publishMCPSnapshot() {
+        guard let mcpPublisher else { return }
+        mcpActions.reviewCurrentContext()
+        let now = MCPDiagnosticsSnapshot.now
+        let controllers = workspace.sessions.suffix(MCPDiagnosticsJournal.sessionLimit)
+        mcpJournal.update(controllers.map(\.mcpObservation), at: now, truncated: controllers.count < workspace.sessions.count)
+        mcpPublisher.publish(mcpJournal.snapshot(at: now, operationsEnabled: mcpActions.isEnabled))
     }
 
     /// 即使尚未寫入任何 log，也先建立資料夾再開啟 Finder。

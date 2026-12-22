@@ -132,6 +132,14 @@ struct SessionToolbarView: View {
             } else {
                 Spacer()
             }
+            let repairTitle = language == .zhHant ? "遠端顯示修復" : "Remote Display Repair"
+            Button {
+                let binding = model.qxlSessions[controller.sessionID]
+                model.qxlPanel = QXLPanel(binding:binding?.isCurrent(in:model) == true ? binding : nil,
+                                          sessionID:controller.sessionID)
+            } label: { Image(systemName:"wrench.and.screwdriver") }
+            .help(repairTitle)
+            .accessibilityLabel(Text(repairTitle))
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
                 .disabled(controller.state != .connected)
             Button(L10n.string(controller.relativeMouseRequested ? .relativeMouseOff : .relativeMouseOn, language: language)) {
@@ -230,6 +238,10 @@ struct SessionStatusBar: View {
                             Text(L10n.string(.resolutionDetails, language: language)).font(.headline)
                             Text(L10n.string(.resolutionRequest, language: language) + ": " + sizeText(controller.lastSentResolution))
                             Text(L10n.string(.resolutionActual, language: language) + ": " + sizeText(controller.displaySize))
+                            if let delivery = controller.resolutionDelivery {
+                                Text(L10n.string(.resolutionDelivery, language: language) + ": " + deliveryText(delivery))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             Text(L10n.string(!controller.agent.isConnected ? .agentDisconnected :
                                 (controller.agent.supportsMonitorsConfig ? .agentSupportsMonitors : .agentNoMonitors), language: language))
                         }.padding()
@@ -237,6 +249,24 @@ struct SessionStatusBar: View {
                 }
             }
         }
+    }
+
+    private func deliveryText(_ delivery: ResolutionDeliveryReport) -> String {
+        let key: L10nKey
+        switch delivery.stage {
+        case .requested: key = .resolutionLocalOnly
+        case .waitingDisplay: key = .resolutionWaitingDisplay
+        case .queued: key = .resolutionQueued
+        case .guestReportedTarget: key = .resolutionGuestReportedTarget
+        case .rejected:
+            switch delivery.receipt?.rejection {
+            case .missingMainChannel: key = .resolutionMissingMain
+            case .agentDisconnected: key = .resolutionAgentAtDispatchDisconnected
+            case .queueRejected: key = .resolutionQueueRejected
+            case nil: key = .resolutionLocalRejected
+            }
+        }
+        return L10n.string(key, language: language)
     }
 
     private func sizeText(_ frame: RemoteFrame?) -> String {
@@ -250,7 +280,14 @@ struct SessionStatusBar: View {
         } else if !controller.agent.supportsMonitorsConfig {
             Text(L10n.string(.cannotAdjustResolution, language: language)).foregroundStyle(.orange)
         } else if controller.guestDidNotApplyResolution {
-            Text(L10n.string(.guestDidNotApplyResolution, language: language)).foregroundStyle(.orange)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let key: L10nKey = switch controller.resolutionDelivery?.stage {
+                case .queued: .guestDidNotApplyResolution
+                case .rejected: .resolutionLocalRejected
+                default: .resolutionDeliveryUnconfirmed
+                }
+                Text(L10n.string(key, language: language)).foregroundStyle(.orange)
+            }
         } else if !controller.agent.supportsClipboard {
             Text(L10n.string(.clipboardUnavailable, language: language)).foregroundStyle(.orange)
         }
