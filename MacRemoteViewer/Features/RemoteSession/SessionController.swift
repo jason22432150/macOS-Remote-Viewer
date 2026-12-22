@@ -44,6 +44,8 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     /// 內部同步狀態不可被 SwiftUI 追蹤；layout／`updateNSView` 期間 willSet 會讓 AppKit SIGTRAP。
     @ObservationIgnored private var didCleanupSource = false
     @ObservationIgnored private var pendingViewportSize: CGSize?
+    // Diagnostic history only; never drives retry or layout decisions.
+    @ObservationIgnored public private(set) var lastSentResolution: RemoteFrame?
     @ObservationIgnored private var lastRequestedFrame: RemoteFrame?
     @ObservationIgnored private var resolutionTask: Task<Void, Never>?
     @ObservationIgnored private var resolutionRetryTask: Task<Void, Never>?
@@ -85,6 +87,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         didCleanupSource = false
         cleanupResult = .skipped
         agent = AgentCapabilities()
+        lastSentResolution = nil
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -122,6 +125,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         engine.releaseKeys()
         engine.disconnect()
         agent = AgentCapabilities()
+        lastSentResolution = nil
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -217,6 +221,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         displayTask?.cancel()
         displayTask = nil
         agent = AgentCapabilities()
+        lastSentResolution = nil
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -256,6 +261,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
 
     public func engineDidLoseDisplay() {
         guard state == .connecting || state == .connected else { return }
+        lastSentResolution = nil
         displaySize = nil
         resetFrameObservation()
         engine.clearPendingResolution()
@@ -349,6 +355,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         resetResolutionSync()
         state = .failed(error.sanitizedForRetention)
         agent = AgentCapabilities()
+        lastSentResolution = nil
         displaySize = nil
         relativeMouseRequested = false
         resetFrameObservation()
@@ -401,6 +408,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         }
         resolutionRetryCount = 0
         guestDidNotApplyResolution = false
+        lastSentResolution = frame
         lastRequestedFrame = frame
         diagnostics.info("guest-resolution \(frame.width)x\(frame.height)")
         engine.requestResolution(CGSize(width: frame.width, height: frame.height))

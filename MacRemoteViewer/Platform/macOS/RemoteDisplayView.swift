@@ -357,7 +357,7 @@ final class RemoteCanvasView: MTKView {
               controller?.displaySize != nil else {
             return super.performKeyEquivalent(with: event)
         }
-        if isLocalQuitShortcut(event) {
+        if window?.firstResponder !== self || window?.isKeyWindow != true || isLocalQuitShortcut(event) {
             return super.performKeyEquivalent(with: event)
         }
         if interceptHotKey(event) { return true }
@@ -391,6 +391,9 @@ final class RemoteCanvasView: MTKView {
             let insideDisplay = isRelativeCaptured || mapping.contains(viewPoint: location, bounds: bounds)
             updateLocalCursorVisibility(insideDisplay: insideDisplay)
             if let mouse = router.mouseEvent(from: event, in: self, mapping: mapping, relativeCaptured: isRelativeCaptured) {
+                if event.type != .mouseMoved {
+                    for key in router.beforePointerInteraction() { controller.sendKey(key) }
+                }
                 controller.sendMouse(mouse)
             }
             // 側鍵上頁／下一頁只在畫面內送出，與滑鼠事件範圍一致。

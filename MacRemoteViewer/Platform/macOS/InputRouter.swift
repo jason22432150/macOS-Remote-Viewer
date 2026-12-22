@@ -4,6 +4,8 @@ import AppKit
 @MainActor
 final class InputRouter {
     var captured = true
+    var keyboardMode: GuestKeyboardMode = .off
+    private var copyPasteMapper = CopyPasteMapper()
     /// 與系統滾輪相反時為 true，來自可持久化的使用者偏好。
     var invertScrollWheel = false
     var horizontalScrollCompatibility = false
@@ -96,6 +98,19 @@ final class InputRouter {
     }
 
     func keyEvents(from event: NSEvent) -> [KeyEvent] {
+        let raw = rawKeyEvents(from: event)
+        guard keyboardMode.remapsCommand else { return raw }
+        let flags = event.modifierFlags
+        let translate = (event.keyCode == 8 || event.keyCode == 9) &&
+            flags.intersection([.control, .option, .shift, .command, .function]) == .command
+        return copyPasteMapper.route(raw, translate: translate)
+    }
+
+    func beforePointerInteraction() -> [KeyEvent] {
+        keyboardMode.remapsCommand ? copyPasteMapper.beforeInteraction() : []
+    }
+
+    private func rawKeyEvents(from event: NSEvent) -> [KeyEvent] {
         let flags = event.modifierFlags
         if event.type == .flagsChanged {
             return KeyboardMapping.flagsChangedEvents(
@@ -123,7 +138,8 @@ final class InputRouter {
     }
 
     func releaseAll() -> [KeyEvent] {
-        KeyboardMapping.releaseAll(pressedScancodes: &pressedScancodes)
+        let raw = KeyboardMapping.releaseAll(pressedScancodes: &pressedScancodes)
+        return keyboardMode.remapsCommand ? copyPasteMapper.release(raw) : raw
     }
 
     func matches(_ chord: HotKeyChord, event: NSEvent) -> Bool {

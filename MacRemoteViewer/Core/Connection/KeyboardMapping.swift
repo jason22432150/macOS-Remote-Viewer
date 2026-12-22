@@ -161,3 +161,54 @@ public enum KeyboardMapping {
         return [KeyEvent(pressed: false, scancode: scancode)]
     }
 }
+
+/// Delay an isolated Command until we know whether it means guest Super or
+/// Copy/Paste. Sending Super-down early would open Start on the matching up.
+public struct CopyPasteMapper {
+    private var held: Set<Int> = []
+    private var forwarded: Set<Int> = []
+    private var used: Set<Int> = []
+    private func isCommand(_ code: Int) -> Bool { code == 0x15B || code == 0x15C }
+
+    public mutating func beforeInteraction() -> [KeyEvent] {
+        let pending = held.subtracting(forwarded)
+        forwarded.formUnion(pending)
+        used.formUnion(held)
+        return pending.sorted().map { KeyEvent(pressed: true, scancode: $0) }
+    }
+    public mutating func route(_ input: [KeyEvent], translate: Bool) -> [KeyEvent] {
+        var output: [KeyEvent] = []
+        for key in input {
+            let code = key.scancode
+            if isCommand(code) {
+                if key.pressed {
+                    held.insert(code)
+                } else {
+                    if forwarded.remove(code) != nil { output.append(key) }
+                    else if held.contains(code), !used.contains(code) {
+                        output += [KeyEvent(pressed: true, scancode: code), key]
+                    }
+                    held.remove(code)
+                    used.remove(code)
+                }
+            } else if translate, !held.isEmpty, code == 0x2E || code == 0x2F {
+                if key.pressed {
+                    output += forwarded.sorted().map { KeyEvent(pressed: false, scancode: $0) }
+                    forwarded.removeAll()
+                    used.formUnion(held)
+                    output += [KeyEvent(pressed: true, scancode: 0x1D), key,
+                               KeyEvent(pressed: false, scancode: code), KeyEvent(pressed: false, scancode: 0x1D)]
+                }
+            } else {
+                output += beforeInteraction()
+                output.append(key)
+            }
+        }
+        return output
+    }
+    public mutating func release(_ input: [KeyEvent]) -> [KeyEvent] {
+        let result = input.filter { !isCommand($0.scancode) || forwarded.contains($0.scancode) }
+        self = Self()
+        return result
+    }
+}

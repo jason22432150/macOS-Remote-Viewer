@@ -41,6 +41,11 @@ public enum ScrollSensitivity: Sendable {
     }
 }
 
+public enum GuestKeyboardMode: String, Codable, CaseIterable, Sendable {
+    case off, windows, linux, macOS
+    public var remapsCommand: Bool { self == .windows || self == .linux }
+}
+
 /// 可持久化的使用者偏好。
 public struct AppPreferences: Equatable, Sendable, Codable {
     public var scrollWheelDirection: ScrollWheelDirection
@@ -55,6 +60,7 @@ public struct AppPreferences: Equatable, Sendable, Codable {
     public var trackpadScrollSensitivity: Double {
         didSet { trackpadScrollSensitivity = ScrollSensitivity.clamp(trackpadScrollSensitivity) }
     }
+    public var guestKeyboardMode: GuestKeyboardMode = .off
     public var language: AppLanguage
     /// 成功連線後是否刪除匯入的 `.vv`。
     public var deleteVVFileAfterConnect: Bool
@@ -118,6 +124,7 @@ public struct AppPreferences: Equatable, Sendable, Codable {
             try container.decodeIfPresent(Double.self, forKey: .trackpadScrollSensitivity)
                 ?? fallback.trackpadScrollSensitivity
         )
+        guestKeyboardMode = try container.decodeIfPresent(GuestKeyboardMode.self, forKey: .guestKeyboardMode) ?? .off
         language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? fallback.language
         deleteVVFileAfterConnect = try container.decodeIfPresent(
             Bool.self,
