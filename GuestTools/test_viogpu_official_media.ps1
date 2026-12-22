@@ -8,19 +8,20 @@ $url='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-v
 # per-machine product's registration; doesn't log the product name, modify it or run an installer.
 $msi=New-Object -ComObject WindowsInstaller.Installer
 function MsiProperty($obj,$name,[object[]]$arguments) {
-  $obj.GetType().InvokeMember($name,[Reflection.BindingFlags]::GetProperty,$null,$obj,$arguments)
+  try { $obj.GetType().InvokeMember($name,[Reflection.BindingFlags]::GetProperty,$null,$obj,$arguments) }
+  catch { throw ("Windows Installer read-only call "+$name+" failed: "+$_.Exception.Message) }
 }
-$entry=MsiProperty $msi 'ProductsEx' @($null,$null,4) | Where-Object { $_.State -eq 5 } | Select-Object -First 1
+$entry=MsiProperty $msi 'ProductsEx' @('','',4) | Where-Object { $_.State -eq 5 } | Select-Object -First 1
 if(!$entry){throw 'No installed machine product for the native COM fixture'}
-$registered=@(MsiProperty $msi 'ProductsEx' @($entry.ProductCode,'S-1-1-0',7))
+$registered=@(MsiProperty $msi 'ProductsEx' @([string]$entry.ProductCode,'S-1-1-0',7))
 if(!($registered | Where-Object { $_.Context -eq 4 -and $_.State -eq 5 })){throw 'Cannot enumerate known installed product'}
 $null=MsiProperty $entry 'InstallProperty' @('VersionString')
 $null=MsiProperty $entry 'InstallProperty' @('PackageCode')
 $null=MsiProperty $entry 'InstallProperty' @('Transforms')
-$null=@(MsiProperty $msi 'PatchesEx' @($entry.ProductCode,$null,4,15))
-$ids=@(MsiProperty $msi 'Features' @($entry.ProductCode))
+$null=@(MsiProperty $msi 'PatchesEx' @([string]$entry.ProductCode,'',4,15))
+$ids=@(MsiProperty $msi 'Features' @([string]$entry.ProductCode))
 if(!$ids.Count){throw 'Cannot enumerate published features of known installed product'}
-$null=MsiProperty $msi 'FeatureState' @($entry.ProductCode,$ids[0])
+$null=MsiProperty $msi 'FeatureState' @([string]$entry.ProductCode,[string]$ids[0])
 $unknown='{748F37D7-F14D-49F1-8D7B-C42090A5C59C}'
 if(@(MsiProperty $msi 'ProductsEx' @($unknown,'S-1-1-0',7)).Count -ne 0){throw 'Unexpected synthetic product'}
 Write-Output 'MRV_WINDOWS_INSTALLER_REGISTRATION_READ_ONLY_OK'
