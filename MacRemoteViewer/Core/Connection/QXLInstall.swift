@@ -208,7 +208,7 @@ extension QXLGuestCheck {
           if($installed.Count -ne 1 -or $installed[0].Context -ne 4 -or $installed[0].State -ne 5){exit 52};
           $record=$installed[0];
           if((MsiProperty $record 'InstallProperty' @('VersionString')) -cne '0.1.302' -or (MsiProperty $record 'InstallProperty' @('Transforms'))){exit 52};
-          if(@(MsiProperty $installer 'PatchesEx' @($product,$null,4,15)).Count -ne 0){exit 52};
+          if(@(MsiProperty $installer 'PatchesEx' @($product,'',4,15)).Count -ne 0){exit 52};
           $package='{8D9321CF-DF3E-46A5-BEFC-FEBA73A477AC}';
           if((MsiProperty $record 'InstallProperty' @('PackageCode')) -ne $package){exit 52};
           $before=Features;
