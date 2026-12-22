@@ -12,9 +12,11 @@ final class AppModel {
     var welcomeError: SessionError?
     var qxlPanel: QXLPanel?
     private(set) var qxlSessions: [String: QXLBinding] = [:]
-    func openQXL(profile:ConnectionProfile, uuid:UUID, api:QXLManagement) {
-        qxlSessions[profile.sessionID] = QXLBinding(sessionID:profile.sessionID, vmUUID:uuid, api:api)
+    func openQXL(profile:ConnectionProfile, uuid:UUID, platform:DisplayRepairPlatform, api:QXLManagement) {
         workspace.open(profile)
+        guard let session, session.sessionID == profile.sessionID else { return }
+        qxlSessions[profile.sessionID] = QXLBinding(sessionID:profile.sessionID,
+            generation:session.connectionGeneration,vmUUID:uuid,platform:platform,api:api)
     }
     let settings: AppSettings
     let workspace: SessionWorkspace

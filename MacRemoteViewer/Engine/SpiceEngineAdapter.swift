@@ -29,7 +29,11 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     private weak var pendingRenderer: CSRenderer?
     private var attachedRenderer: CSRenderer?
     private var frameGeneration = UUID()
-    private var pendingResolution: CGSize?
+    private struct PendingResolution {
+        let size: CGSize
+        let receipt: @MainActor @Sendable (SpiceResolutionReceipt) -> Void
+    }
+    private var pendingResolution: PendingResolution?
     private static var workerStarted = false
     private var pressedMouseMask: UInt32 = 0
     private var relativeMouseRequested = false
@@ -262,15 +266,39 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     func clearPendingResolution() { pendingResolution = nil }
 
     func requestResolution(_ size: CGSize) {
+        requestResolution(size) { _ in }
+    }
+
+    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void) {
         guard size.width > 0, size.height > 0 else { return }
-        pendingResolution = size
+        pendingResolution = .init(size: size, receipt: receipt)
         applyPendingResolution()
     }
 
-    /// Display channel 可能比 agent 晚就緒；先記住目標尺寸，避免請求被丟掉。
+    /// Preserve the existing pending target and send/retry flow; record the
+    /// result on the worker, then return a value only to its original caller.
     private func applyPendingResolution() {
-        guard let display, let pendingResolution else { return }
-        display.requestResolution(CGRect(origin: .zero, size: pendingResolution))
+        guard let pendingResolution else { return }
+        let report = pendingResolution.receipt
+        guard let display else {
+            report(.init(outcome: .waitingDisplay))
+            return
+        }
+        display.mrvRequestResolution(CGRect(origin: .zero, size: pendingResolution.size)) {
+            @Sendable status, channelID, monitorID, connected, capable in
+            let rejection: SpiceResolutionReceipt.Rejection?
+            switch status {
+            case 0: rejection = nil
+            case 1: rejection = .missingMainChannel
+            case 2: rejection = .agentDisconnected
+            default: rejection = .queueRejected
+            }
+            let data = SpiceResolutionReceipt(outcome: rejection == nil ? .queued : .rejected,
+                                              rejection: rejection, channelID: channelID, monitorID: monitorID,
+                                              agentConnected: status == 1 ? nil : connected,
+                                              monitorsCapable: status == 1 ? nil : capable)
+            Task { @MainActor in report(data) }
+        }
     }
 
     // MARK: - CSConnectionDelegate

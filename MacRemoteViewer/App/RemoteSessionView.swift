@@ -132,9 +132,14 @@ struct SessionToolbarView: View {
             } else {
                 Spacer()
             }
-            if model.qxlSessions[controller.sessionID] != nil && controller.state == .connected {
-                Button(language == .zhHant ? "安裝顯示驅動…" : "Install display driver…") { model.qxlPanel = QXLPanel(binding:model.qxlSessions[controller.sessionID]) }
-            }
+            let repairTitle = language == .zhHant ? "遠端顯示修復" : "Remote Display Repair"
+            Button {
+                let binding = model.qxlSessions[controller.sessionID]
+                model.qxlPanel = QXLPanel(binding:binding?.isCurrent(in:model) == true ? binding : nil,
+                                          sessionID:controller.sessionID)
+            } label: { Image(systemName:"wrench.and.screwdriver") }
+            .help(repairTitle)
+            .accessibilityLabel(Text(repairTitle))
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
                 .disabled(controller.state != .connected)
             Button(L10n.string(controller.relativeMouseRequested ? .relativeMouseOff : .relativeMouseOn, language: language)) {

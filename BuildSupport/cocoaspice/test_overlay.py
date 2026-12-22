@@ -208,6 +208,54 @@ SESSION_SHARING_FIXTURE = """\
 
 class OverlayTests(unittest.TestCase):
 
+    def test_display_resolution_receipt_preserves_wire_and_reports_queue(self) -> None:
+        from overlay import overlay_display_resolution_receipt
+        header = "- (void)requestResolution:(CGRect)bounds;\n"
+        implementation = '''#import <spice/protocol.h>
+- (void)requestResolution:(CGRect)bounds {
+    [CSMain.sharedInstance asyncWith:^{
+        SpiceMainChannel *main = self.spiceMain;
+        if (!main) return;
+        spice_main_channel_update_display_enabled(main, (int)self.monitorID, TRUE, FALSE);
+        spice_main_channel_update_display(main,
+                                          (int)self.monitorID,
+                                          bounds.origin.x,
+                                          bounds.origin.y,
+                                          bounds.size.width,
+                                          bounds.size.height,
+                                          TRUE);
+        spice_main_channel_send_monitor_config(main);
+    }];
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            display = root / "Sources" / "CocoaSpice"
+            (display / "include").mkdir(parents=True)
+            h = display / "include" / "CSDisplay.h"
+            m = display / "CSDisplay.m"
+            h.write_text(header)
+            m.write_text(implementation)
+            overlay_display_resolution_receipt(root)
+            actual_header, actual = h.read_text(), m.read_text()
+            self.assertIn("NS_SWIFT_NAME(mrvRequestResolution(_:receipt:))", actual_header)
+            self.assertIn("receipt:(nullable void (^)(NSInteger outcome, NSInteger channelID, NSInteger monitorID, BOOL agentConnected, BOOL monitorsCapable))receipt", actual_header)
+            self.assertIn("[self mrv_requestResolution:bounds receipt:nil]", actual)
+            self.assertIn("[CSMain.sharedInstance asyncWith:^{", actual)
+            self.assertIn('#import <spice/vd_agent.h>', actual)
+            self.assertIn('g_object_get(main, "agent-connected", &agentConnected, NULL);', actual)
+            self.assertIn("VD_AGENT_CAP_MONITORS_CONFIG", actual)
+            self.assertIn("spice_main_channel_update_display_enabled(main, (int)self.monitorID, TRUE, FALSE);", actual)
+            self.assertIn("gboolean queued = spice_main_channel_send_monitor_config(main);", actual)
+            self.assertEqual(actual.count("spice_main_channel_send_monitor_config(main)"), 1)
+            self.assertIn("receipt(1, channelID, monitorID, NO, NO)", actual)
+            self.assertIn("queued ? 0 : (agentConnected ? 3 : 2)", actual)
+            self.assertIn("receipt(outcome, channelID, monitorID, agentConnected, monitorsCapable)", actual)
+            overlay_display_resolution_receipt(root)
+            self.assertEqual(h.read_text(), actual_header)
+            self.assertEqual(m.read_text(), actual)
+
+
     def test_clipboard_guards_preserve_release_body_variants(self) -> None:
         fixture = r"""static void cs_clipboard_got_from_guest(SpiceMainChannel *main, guint selection,
                                         guint type, const guchar *data, guint size,

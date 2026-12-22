@@ -3356,6 +3356,77 @@ static void cs_main_agent_update(SpiceChannel *main, gpointer data)"""),
     ])
 
 
+
+def overlay_display_resolution_receipt(checkout: Path) -> None:
+    """Report the native queue decision, never a guest-applied acknowledgement."""
+    display = checkout / "Sources" / "CocoaSpice"
+    header = display / "include" / "CSDisplay.h"
+    implementation = display / "CSDisplay.m"
+    header_old = "- (void)requestResolution:(CGRect)bounds;"
+    header_new = header_old + """
+/// Native receipt is a queue result, not a guest acknowledgement (0 queued,
+/// 1 missing main channel, 2 disconnected agent, 3 queue rejected).
+- (void)mrv_requestResolution:(CGRect)bounds receipt:(nullable void (^)(NSInteger outcome, NSInteger channelID, NSInteger monitorID, BOOL agentConnected, BOOL monitorsCapable))receipt NS_SWIFT_NAME(mrvRequestResolution(_:receipt:));"""
+    method_old = """- (void)requestResolution:(CGRect)bounds {
+    [CSMain.sharedInstance asyncWith:^{
+        SpiceMainChannel *main = self.spiceMain;
+        if (!main) return;
+        spice_main_channel_update_display_enabled(main, (int)self.monitorID, TRUE, FALSE);
+        spice_main_channel_update_display(main,
+                                          (int)self.monitorID,
+                                          bounds.origin.x,
+                                          bounds.origin.y,
+                                          bounds.size.width,
+                                          bounds.size.height,
+                                          TRUE);
+        spice_main_channel_send_monitor_config(main);
+    }];
+}"""
+    method_new = """- (void)requestResolution:(CGRect)bounds {
+    [self mrv_requestResolution:bounds receipt:nil];
+}
+
+- (void)mrv_requestResolution:(CGRect)bounds receipt:(nullable void (^)(NSInteger, NSInteger, NSInteger, BOOL, BOOL))receipt {
+    [CSMain.sharedInstance asyncWith:^{
+        SpiceMainChannel *main = self.spiceMain;
+        NSInteger channelID = self.spiceChannel ? self.channelID : -1;
+        NSInteger monitorID = self.spiceChannel ? self.monitorID : -1;
+        if (!main) {
+            if (receipt) receipt(1, channelID, monitorID, NO, NO);
+            return;
+        }
+        gboolean agentConnected = FALSE;
+        g_object_get(main, "agent-connected", &agentConnected, NULL);
+        BOOL monitorsCapable = spice_main_channel_agent_test_capability(main, VD_AGENT_CAP_MONITORS_CONFIG);
+        // Keep the pinned upstream send sequence unchanged. A true return
+        // only reports successful local submission, not the guest outcome.
+        spice_main_channel_update_display_enabled(main, (int)self.monitorID, TRUE, FALSE);
+        spice_main_channel_update_display(main,
+                                          (int)self.monitorID,
+                                          bounds.origin.x,
+                                          bounds.origin.y,
+                                          bounds.size.width,
+                                          bounds.size.height,
+                                          TRUE);
+        gboolean queued = spice_main_channel_send_monitor_config(main);
+        NSInteger outcome = queued ? 0 : (agentConnected ? 3 : 2);
+        if (receipt) receipt(outcome, channelID, monitorID, agentConnected, monitorsCapable);
+    }];
+}"""
+    include_old = "#import <spice/protocol.h>"
+    include_new = include_old + "\n#import <spice/vd_agent.h>"
+    header_text = header.read_text()
+    impl_text = implementation.read_text()
+    if header_new in header_text and method_new in impl_text and include_new in impl_text:
+        return
+    if (header_text.count(header_old) != 1 or impl_text.count(method_old) != 1
+            or impl_text.count(include_old) != 1 or "mrv_requestResolution:" in header_text
+            or "mrv_requestResolution:" in impl_text or include_new in impl_text):
+        raise SystemExit("unexpected pinned CSDisplay resolution method")
+    header.write_text(header_text.replace(header_old, header_new, 1))
+    implementation.write_text(impl_text.replace(include_old, include_new, 1).replace(method_old, method_new, 1))
+
+
 def main() -> None:
     checkout = Path(sys.argv[1]) if len(sys.argv) > 1 else CHECKOUT
     if not (checkout / "Package.swift").exists():
@@ -3397,6 +3468,7 @@ def main() -> None:
     overlay_clipboard_input_guards(checkout)
     overlay_clipboard_request_epochs(checkout)
     overlay_channel_lifetime_guards(checkout)
+    overlay_display_resolution_receipt(checkout)
     overlay_connection_lifecycle(checkout)
     overlay_display_geometry_notifications(checkout)
     print(f"已套用 Homebrew overlay：{checkout}")

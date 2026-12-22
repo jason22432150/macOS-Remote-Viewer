@@ -382,6 +382,30 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.displaySize, RemoteFrame(width: 1920, height: 1080))
     }
 
+    func testResolutionMutableBindingGenerationAndQueueReceiptAreNotGuestConfirmation() throws {
+        let engine = MockEngine()
+        let controller = SessionController(engine:engine,resolutionDebounce:.zero,resolutionRetryDelay:.zero)
+        try connect(controller,engine:engine,monitorsConfig:true)
+        let live = controller.connectionGeneration
+        controller.updateViewportSize(CGSize(width:1280,height:800))
+        XCTAssertEqual(controller.resolutionDelivery?.stage,.requested)
+        let first = try XCTUnwrap(engine.receipts.first)
+        first(.init(outcome:.queued))
+        XCTAssertEqual(controller.resolutionDelivery?.stage,.queued)
+        XCTAssertNotEqual(controller.displaySize,.init(width:1280,height:800))
+        controller.updateViewportSize(CGSize(width:1920,height:1080))
+        first(.init(outcome:.rejected))
+        XCTAssertEqual(controller.resolutionDelivery?.stage,.requested)
+        engine.delegate?.engineDidUpdateDisplay(RemoteFrame(width:1920,height:1080))
+        XCTAssertEqual(engine.receipts.count,2)
+        let second = try XCTUnwrap(engine.receipts.last)
+        second(.init(outcome:.queued))
+        XCTAssertEqual(controller.resolutionDelivery?.stage,.guestReportedTarget)
+        controller.cancel()
+        XCTAssertNotEqual(controller.connectionGeneration,live)
+        XCTAssertNil(controller.resolutionDelivery)
+    }
+
     func testViewportResizeRequestsGuestResolutionWhenAgentAllows() throws {
         let engine = MockEngine()
         let controller = SessionController(engine: engine, resolutionDebounce: .zero)
@@ -820,6 +844,13 @@ private final class MockEngine: SpiceEngineing {
     func requestResolution(_ size: CGSize) {
         requestedResolutions.append(size)
     }
+
+    var receipts: [@MainActor @Sendable (SpiceResolutionReceipt) -> Void] = []
+    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void) {
+        requestResolution(size)
+        receipts.append(receipt)
+    }
+
 
     func setClipboardSharingEnabled(_ enabled: Bool) {}
 }

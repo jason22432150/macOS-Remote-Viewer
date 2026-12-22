@@ -47,7 +47,7 @@ python3 "$support/cocoaspice/check_gpu_lifetime.py" ThirdParty/CocoaSpice
 xcodebuild -project MacRemoteViewer.xcodeproj -scheme MacRemoteViewer -configuration Release \
     -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
     -derivedDataPath "$out/release" CODE_SIGNING_ALLOWED=NO build
-python3 "$support/package-portable.py" --app "$out/release/Build/Products/Release/Mac Remote Viewer.app"
+python3 "$support/package-portable.py" --app "$out/release/Build/Products/Release/Mac Remote Viewer.app" --guest-source-commit "$revision"
 mkdir "$baseline"
 cp dist/*.dmg dist/*.dmg.sha256 dist/*.bom.json dist/*.bom.json.sha256 "$baseline/"
 echo "3/5 整合強化版 spice-gtk 並核對簽署與相依性"

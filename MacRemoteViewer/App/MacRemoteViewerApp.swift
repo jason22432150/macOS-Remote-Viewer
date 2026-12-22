@@ -29,7 +29,7 @@ struct MacRemoteViewerApp: App {
                     appDelegate.model.chooseFile()
                 }
                 .keyboardShortcut("o", modifiers: .command)
-                Button(appDelegate.model.settings.language == .zhHant ? "PVE Windows 顯示驅動管理連線…" : "PVE Windows display driver managed session…") {
+                Button(appDelegate.model.settings.language == .zhHant ? "PVE 遠端顯示修復管理連線…" : "PVE display repair managed session…") {
                     appDelegate.model.qxlPanel = QXLPanel(binding:nil)
                 }
             }
@@ -152,6 +152,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    private func runDisplayRepairProbe() {
+        let panel = QXLPanel(binding:nil,sessionID:"unmanaged-display-repair-fixture")
+        let host = NSHostingView(rootView: QXLInstallSheet(panel:panel).environment(model))
+        let fitting = host.fittingSize
+        host.frame = NSRect(origin:.zero,size:fitting)
+        host.layoutSubtreeIfNeeded()
+        guard fitting.width >= 500, fitting.height > 100, (try? DisplayRepairAssets.payload()) != nil,
+              [DisplayRepairPlatform.windows,.linuxQXL].allSatisfy({ platform in
+                  guard let url = DisplayRepairAssets.archive(platform), let data = try? Data(contentsOf:url),
+                        data.count < 1_000_000 else { return false }
+                  return data.prefix(4).elementsEqual([0x50,0x4b,0x03,0x04])
+              }) else { print("MRV_DISPLAY_REPAIR_APP_FAILED");Darwin.exit(1) }
+        print("MRV_DISPLAY_REPAIR_APP_OK local-only bundled-kits=2")
+        Darwin.exit(0)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 安裝後立刻登錄文件類型，否則 Finder「打開方式」可能看不到這個 App。
         let arguments = ProcessInfo.processInfo.arguments
@@ -165,6 +181,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if arguments.contains("--startup-smoke-test") {
             runStartupSmokeTest()
+        } else if arguments.contains("--display-repair-probe") {
+            runDisplayRepairProbe()
         } else if arguments.contains("--scanout-runtime-probe") || arguments.contains("--scanout-drawable-probe") {
             runScanoutRuntimeProbe(presentDrawable: arguments.contains("--scanout-drawable-probe"))
         } else if let index = arguments.firstIndex(of: "--loopback-tls-probe") {

@@ -132,6 +132,74 @@ jobs:
         if: success() || failure()
         run: python3 -m unittest discover -s BuildSupport -p 'test_glib_patch_replay.py'
 
+  guest-repair-kits:
+    name: Guest repair kits and Kali fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate Kali parser, installer and package fixtures
+        run: python3 -m unittest discover -s GuestTools -p 'test_*.py'
+      - name: Build standalone Windows and Kali kits
+        run: |
+          swiftc --version
+          python3 BuildSupport/package-guest-repair.py --output "$RUNNER_TEMP/guest-repair"
+          (cd "$RUNNER_TEMP/guest-repair" && sha256sum -c ./*.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacRemoteViewer-GuestRepair-kits
+          path: ${{ runner.temp }}/guest-repair/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-guest-repair:
+    name: Windows kit native check-only
+    needs: guest-repair-kits
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MacRemoteViewer-GuestRepair-kits
+          path: guest-kits
+      - name: Verify ZIP, source, file scope, PowerShell syntax and unsupported VM refusal
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE: ${{ github.sha }}
+        run: |
+          $zip = 'MacRemoteViewer-GuestRepair-Windows-x64.zip'
+          $sha = (Get-Content "guest-kits/$zip.sha256" -Raw).Trim() -split '\s+'
+          if($sha.Count -ne 2 -or $sha[1] -cne $zip -or
+             (Get-FileHash "guest-kits/$zip" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha[0]){
+            throw 'Guest repair ZIP hash mismatch'
+          }
+          Expand-Archive "guest-kits/$zip" -DestinationPath 'windows-guest-kit'
+          $manifest = Get-Content 'windows-guest-kit/manifest.json' -Raw | ConvertFrom-Json -AsHashtable
+          if($manifest.schemaVersion -ne 1 -or $manifest.platform -cne 'windows-x64' -or
+             $manifest.sourceCommit -cne $env:EXPECTED_SOURCE -or $manifest.files.Count -ne 4){
+            throw 'Unexpected guest kit manifest/source'
+          }
+          foreach($name in 'README.md','Official-Windows-Media.md','Repair-Display.ps1','LICENSE'){
+            if((Get-FileHash "windows-guest-kit/$name" -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.files[$name]){
+              throw "File hash changed: $name"
+            }
+          }
+          if(@(Get-ChildItem 'windows-guest-kit' -Force).Count -ne 5){ throw 'Unexpected kit files' }
+          $script = (Resolve-Path 'windows-guest-kit/Repair-Display.ps1').Path
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$parseErrors)
+          if($null -eq $parseErrors -or $parseErrors.Count -ne 0){ throw "PowerShell parse errors: $parseErrors" }
+          # This hosted runner is not a supported guest. Check-only; no
+          # policy change, elevation, package installation or restart.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = & pwsh -NoLogo -NoProfile -NonInteractive -File $script
+          if($LASTEXITCODE -ne 1 -or ($result -join "") -notmatch 'Exactly one supported|Could not verify|Cannot verify|Preflight refused'){
+            throw 'Unsupported fixture did not clearly refuse'
+          }
+          Write-Output 'MRV_WINDOWS_GUEST_REPAIR_KIT_CHECK_ONLY_OK'
+          exit 0
+
   spice-source-audit:
     runs-on: macos-15
     timeout-minutes: 35

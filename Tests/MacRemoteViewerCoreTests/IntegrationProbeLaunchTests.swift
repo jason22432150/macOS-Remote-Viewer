@@ -13,7 +13,7 @@ final class IntegrationProbeLaunchTests: XCTestCase {
 
     func testEveryProbeRequiresExplicitOptInAndExactArguments() {
         let cases: [(String, [String])] = [
-            ("--startup-smoke-test", []), ("--scanout-runtime-probe", []),
+            ("--startup-smoke-test", []), ("--display-repair-probe", []), ("--scanout-runtime-probe", []),
             ("--scanout-drawable-probe", []), ("--clipboard-security-probe", []),
             ("--loopback-tls-probe", ["a.vv"]), ("--loopback-spice-auth-probe", ["a.vv"]),
             ("--loopback-spice-display-probe", ["a.vv"]), ("--loopback-spice-partial-probe", ["a.vv"]),

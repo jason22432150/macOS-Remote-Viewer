@@ -14,7 +14,7 @@ struct ContentView: View {
             }
         }
         .sheet(item: Binding(get: { model.qxlPanel }, set: { model.qxlPanel = $0 })) { panel in
-            QXLInstallSheet(binding: panel.binding).environment(model)
+            QXLInstallSheet(panel: panel).environment(model)
         }
         .frame(minWidth: 800, minHeight: 560)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
