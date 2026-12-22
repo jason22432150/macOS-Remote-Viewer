@@ -36,7 +36,7 @@ python3 BuildSupport/prepare-qxl-media.py \
 
 1. Viewer 的「檔案 → PVE 遠端顯示修復管理連線…」。填入 PVE 位址、節點、VM ID、Token ID 及密鑰。可選擇將密鑰存入此 Mac 的鑰匙圈；預設不存。使用獨立的新 SPICE 工作階段：原來匯入的 `.vv` 不會自動取得管理權。產生新 SPICE ticket 可能使尚未使用的舊 ticket 過期。
 2. 連線成功後，點工具列「安裝顯示驅動…」。先讀取 Guest 來確認 UUID、作業系統、PVE 顯卡種類與實際硬體是否一致、現有驅動與唯讀光碟的來源。**到這一步還沒有安裝。** 已裝好、找不到可信套件或條件不符便不提供安裝。
-3. 核對提示中的 PVE、節點、VM ID 與所選顯示驅動。確認後才會以 Windows 原生 PnPUtil 安裝相符的 INF。顯示可能暫時中斷；**不會自動重新啟動**。不會另外安裝整套 VirtIO 工具，不會模擬按鍵、修改 Secure Boot 或停用驅動簽章，也不會自動安裝、啟停或變更解析度服務。
+3. 核對提示中的 PVE、節點、VM ID 與所選顯示驅動。確認後才會以 Windows 原生 PnPUtil 安裝相符的 INF。顯示可能暫時中斷；**不會自動重新啟動**。不會另外安裝整套 VirtIO 工具，不會模擬按鍵、修改 Secure Boot 或停用驅動簽章。此驅動步驟不會順便安裝服務；若需要 VioGpuSrv，必須另行檢查及確認。
 4. 若回報「已接受」但未確認啟用，請在裝置管理員檢查；需要重啟時自行安排；逾時、斷線或回應不明則**不會自動重送安裝**。成功的判據是實際顯示裝置狀態正常、有效簽署、使用正確的 QxlDod 或 VioGpuDod 驅動服務且版本不低於上表，而不只是安裝程式回傳 0。
 
 ## 手動安裝與解析度服務
@@ -47,8 +47,11 @@ python3 BuildSupport/prepare-qxl-media.py \
 
 若已確認裝置為 Red Hat VirtIO GPU DOD controller，且驅動正常，但 Viewer 調整尺寸後 Guest 解析度還是不變，請檢查 **VioGpu Resolution Service**。此元件是獨立的選用功能，不是安裝顯示卡 INF 時自動註冊的功能。上游已在 [virtio-win guest tools PR #88](https://github.com/virtio-win/virtio-win-guest-tools-installer/pull/88) 加入選用安裝項目，預設不勾選。
 
-1. App 只查詢服務狀態；若無法查詢、未安裝或沒有執行，不代表載入中的顯示驅動失敗。
-2. 如確實需要動態解析度，請先透過 PVE 備用主控台確保可恢復連線，再於 Guest 開啟官方 0.1.302-1 光碟中的 x64 MSI 安裝程式（`virtio-win-gt-x64.msi`）。若已安裝，使用「Change / Modify」修改現有的功能；選擇自訂功能，找到 Viogpudo 下方的 **VioGpu Resolution Service**，由使用者自行選擇安裝。保留已安裝的磁碟、網路、Agent 等其他元件，不應為解決顯示問題而移除它們或執行整套升級。
+1. 先掛載官方 0.1.302-1 唯讀光碟，從「遠端顯示修復」重新檢查。只有受管 PVE 分頁可發出安裝；一般 .vv 請改用 Windows ZIP。若服務已是 Running / Automatic，不需安裝。若已存在但停止或啟動類型不符，不會強制啟動或重設。
+2. 若顯示可安裝 VioGpuSrv，確認目標 VM 並單獨同意新增服務。不進行全新安裝、整套升級、其他功能重裝或自動重開機。只接受已啟用 100.103.104.30200 驅動、原本已有同一份 0.1.302 x64 MSI 的系統層級產品、父功能已安裝且服務功能未安裝的組合。已套用的修補、轉換、未知狀態及多份光碟均停止。
+   - 媒體檔案：光碟根目錄 `virtio-win-gt-x64.msi`。此 MSI **本身未簽署**，以固定 SHA-256 `4f4388468a7ac5286bd1f1924ef02e7281a60a600390a7cfcfd55809efc0889f` 核對，不是把它當成簽署過的驅動。
+   - 使用 Windows Installer 維護功能：只選 `FE_viogpudo_service`，不設 `ADDLOCAL=ALL`。完成後核對原有其他功能狀態未變、服務已設為 Automatic 並正在執行。若要求重新開機或中途失聯，狀態不算成功，也不自動重送。
+   - 備援 ZIP：在 Windows 系統管理員 PowerShell 執行 `.\Repair-Display.ps1` 只檢查；明確執行 `.\Repair-Display.ps1 -InstallService` 並輸入 `SERVICE` 才會安裝；與僅安裝顯卡 INF 的 `-Install` 互斥。若預檢拒絕，應先查明問題，不要關閉安全政策。
 3. 可於 PowerShell 唯讀檢查服務：
 
    ```powershell
@@ -74,7 +77,7 @@ SPICE 0.21 ZIP SHA-256：`78c079c53b84cc0550841a1a8f71b6bb1fbd4caa48682cd9db1325
 
 ### VirtIO GPU 0.1.302-1
 
-Fedora 0.1.302-1 官方 ISO 的 `viogpudo/w11/amd64`，INF 版本 `100.103.104.30200`，包含硬體 ID `PCI\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01`。本功能僅選用此已核實的 Windows 11 x64 套件。INF 複製單一 viogpudo.sys，並引用 Windows 原有的 msdv.inf；不從媒體執行其他程式，也不自動安裝額外的解析度服務。
+Fedora 0.1.302-1 官方 ISO 的 `viogpudo/w11/amd64`，INF 版本 `100.103.104.30200`，包含硬體 ID `PCI\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01`。本功能僅選用此已核實的 Windows 11 x64 套件。INF 複製單一 viogpudo.sys，並引用 Windows 原有的 msdv.inf；此驅動步驟不會啟動 MSI；解析度服務另行確認。
 
 | 唯讀光碟檔案 | SHA-256 |
 |---|---|

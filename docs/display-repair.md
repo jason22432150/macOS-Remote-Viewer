@@ -6,7 +6,7 @@
 
 從相同 CI 的 `MacRemoteViewer-GuestRepair-kits` 下載 ZIP 和 `.sha256`。確認外部校驗碼、檔內 `manifest.json` 的 `sourceCommit` 和各檔案校驗碼。本工具是測試版原始碼腳本，不包含第三方驅動，勿略過 Windows 執行原則或簽章限制。
 
-- **Windows 10 x64 QXL / Windows 11 x64 VirtIO GPU DOD**：掛載 `Official-Windows-Media.md` 所列相容的官方唯讀 ISO。在 Guest PowerShell 執行 `.\Repair-Display.ps1` 只檢查；若可安裝，從本機系統管理員的 PowerShell 執行 `.\Repair-Display.ps1 -Install`，輸入 `INSTALL` 才會安裝。不會重開機。若現行政策不允許未簽工具，改用官方媒體及 Windows 裝置管理員。`Get-FileHash` 可核對 ZIP SHA-256。
+- **Windows 10 x64 QXL / Windows 11 x64 VirtIO GPU DOD**：掛載 `Official-Windows-Media.md` 所列相容的官方唯讀 ISO。在 Guest PowerShell 執行 `.\Repair-Display.ps1` 只檢查；若可安裝，從本機系統管理員的 PowerShell 執行 `.\Repair-Display.ps1 -Install`，輸入 `INSTALL` 才會安裝。需要選用的 VioGpuSrv 時，重新檢查後，另用 `.\Repair-Display.ps1 -InstallService` 並輸入 `SERVICE`；不會用這個指令安裝或升級其他產品。Windows 兩項操作都不會重開機。若現行政策不允許未簽工具，改用官方媒體及 Windows 裝置管理員。`Get-FileHash` 可核對 ZIP SHA-256。
 - **Kali、本機 Xfce/X11、唯一 QXL 輸出**：對 ZIP 執行 `sha256sum -c MacRemoteViewer-GuestRepair-Kali-X11.zip.sha256`，解壓後在既有桌面終端機執行 `python3 install_qxl_preferred.py --check`；確認環境後以原桌面使用者執行 `python3 install_qxl_preferred.py --install --yes`。這只設定下次登入，不立即改解析度；要現在啟動，從同一桌面執行 `~/.local/libexec/mrv-qxl-display-repair/watch`。先停止正在執行的 watcher 再執行 `python3 install_qxl_preferred.py --uninstall --yes`。不要用 sudo，也不要在同一桌面並行跑自裝的 watcher。既有非本工具的同名啟動檔不會被覆蓋。
 - **Kali 不裝 helper 的暫時做法**：先用 `xrandr --query` 查到唯一 QXL 輸出，核對 `+` 是 Viewer 剛要求的尺寸，才對正確輸出執行 `xrandr --output Virtual-1 --preferred`。不要照抄不一樣的輸出名稱或改用 `--auto`。
 

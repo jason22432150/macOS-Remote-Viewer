@@ -88,6 +88,7 @@ struct QXLInstallSheet: View {
             return tr("Kali QXL helper：桌面使用者 UID \(uid)","Kali QXL helper: desktop user UID \(uid)")
         }
         switch eligibleDriver {
+        case .serviceReady: return "VioGpuSrv · FE_viogpudo_service (0.1.302)"
         case .ready: return "QXL (qxldod 0.21)"
         case .virtioReady: return "VirtIO GPU (viogpudo 100.103.104.30200)"
         default: return nil
@@ -104,7 +105,7 @@ struct QXLInstallSheet: View {
             if let b=binding {
                 Text(verbatim:"\(b.api.target.origin.absoluteString)  ·  \(b.api.target.node)  ·  VM \(b.api.target.vmid)")
                 if b.platform == .windows {
-                    Text(tr("先查 Windows 顯卡及官方光碟；只安裝相容的簽署驅動。", "Check Windows hardware and official media first. Only the matching signed driver can be installed."))
+                    Text(tr("先查 Windows 顯卡及官方光碟；顯示驅動與選用的 VirtIO 解析度服務分開確認。", "Check Windows hardware and official media first. The display driver and optional VirtIO resolution service require separate confirmations."))
                 } else {
                     Text(tr("只支援 Kali 的單一 QXL、Xfce/X11 桌面。先查 SPICE Agent 與使用者，確認後只設定下一次登入。", "Single QXL output on a Kali Xfce/X11 session only. Verify the SPICE agent and desktop user, then configure the next login."))
                 }
@@ -184,6 +185,8 @@ struct QXLInstallSheet: View {
                 Text(verbatim:"\(b.api.target.origin.absoluteString) / \(b.api.target.node) / VM \(b.api.target.vmid)\n\(driver)\n" + (b.platform == .linuxQXL
                     ? tr("只設定這位使用者的下次 Xfce 登入，不立即改尺寸、不啟動系統服務，也不重開機。",
                          "Only set this user's next Xfce login. No immediate resize, system service or restart.")
+                    : eligibleDriver == .serviceReady
+                    ? tr("只為已安裝的 0.1.302 新增 VioGpuSrv，不升級、不重開機。官方 MSI 本身未簽署，以固定 SHA-256 核對；這與顯卡驅動的簽章不同。", "Add only VioGpuSrv to the installed 0.1.302 product. No upgrade or restart. The official MSI is unsigned and verified by pinned SHA-256; the display driver signature is separate.")
                     : tr("只安裝這個顯示驅動，不會自動安裝服務或重開機。顯示可能暫時中斷。確認有備用 PVE 主控台。","Only this display driver will be installed, without automatically installing a service or restarting. Display may briefly disconnect. Have a fallback PVE console available.")))
             }
         }
@@ -220,7 +223,7 @@ struct QXLInstallSheet: View {
         }
         do { let r=try await b.api.inspect(expected:b.vmUUID); guard current, !Task.isCancelled else{return}
             notice=explain(r.state)
-            if r.state == .ready || r.state == .virtioReady {
+            if r.state == .ready || r.state == .virtioReady || r.state == .serviceReady {
                 permit=r.permit
                 eligibleDriver=r.permit != nil ? r.state : nil
                 if r.permit == nil {
@@ -292,16 +295,21 @@ struct QXLInstallSheet: View {
         }
     }
     private func virtioServiceGuidance() -> String {
-        tr("在 Windows 裡執行官方光碟中的 x64 MSI，選擇自訂安裝（或修改現有安裝），只勾選 Viogpudo 下的 VioGpu Resolution Service。保持既有網路、儲存驅動的選擇不變。此工具只檢查服務，不會自動安裝或啟動它。",
-           "In Windows, use the official ISO's x64 MSI: Custom (or Change), enable VioGpu Resolution Service under Viogpudo. Keep existing network and storage driver selections unchanged. This tool only checks the service; it will not install or start it.")
+        tr("不會自動啟動或重設現有服務。請在 Windows 的服務及安裝程式中確認狀態，再測試視窗大小。",
+           "Existing services are not automatically started or reconfigured. Inspect Windows Services and the installed features, then test window resizing.")
     }
     private func explain(_ r:QXLResult)->String {
         switch r {
+        case .serviceReady:return tr("顯示驅動正常；已核對既有產品和官方光碟，只缺選用的 VioGpuSrv 功能。","Driver active. Installed product and official media match; the optional VioGpuSrv feature is absent.")
+        case .serviceInstalled:return tr("已確認只新增 VioGpuSrv，服務正在執行且設為自動。請拖曳視窗兩次，分別比對要求與 Guest 回報尺寸。","Verified: only VioGpuSrv was added; service is running and automatic. Resize twice and compare requested and guest-reported geometry.")
+        case .serviceAdmin:return tr("安裝服務需要 Guest 本機系統管理員身分。未變更。","Service maintenance requires local administrator privileges. Nothing changed.")
+        case .serviceUnsupported:return tr("MSI 版本、產品、修補或安裝環境不相符；不安裝或升級。","The installed product, package, patch or context does not match. No install or upgrade.")
+        case .serviceInconsistent:return tr("功能與服務狀態不一致；請檢查 Windows Installer 和服務，不會重送。","Feature/service state was inconsistent. Inspect Windows Installer and Services; no automatic retry.")
         case .ready:return tr("已確認相符的 QXL 裝置與已簽署的 0.21 驅動。","Matching QXL device and signed 0.21 package verified.")
         case .virtioReady:return tr("已確認相符的 VirtIO GPU 裝置與 Windows 11 x64 簽署套件（0.1.302-1）。請確認後再安裝。","Matching VirtIO GPU device and signed Windows 11 x64 package (0.1.302-1) verified. Confirm to install.")
         case .active:return tr("已在實際 QXL 裝置上使用相符或更新的已簽署驅動。如果解析度不變，請檢查 SPICE Agent。","A matching or newer signed QXL driver is already active. Check the SPICE agent if resizing fails.")
         case .virtioActiveRunning:return tr("VirtIO GPU 已使用相容的簽署驅動，VioGpu Resolution Service 正在執行。請再測試變更視窗大小；不保證解析度已套用。","VirtIO GPU is using a compatible signed driver and VioGpu Resolution Service is running. Test window resizing; actual resolution application is not guaranteed.")
-        case .virtioActiveStopped:return tr("VirtIO GPU 驅動已啟用，但 VioGpu Resolution Service 存在且未執行。","VirtIO GPU driver is active, but VioGpu Resolution Service exists and is not running.") + "\n\n" + virtioServiceGuidance()
+        case .virtioActiveStopped:return tr("VirtIO GPU 驅動已啟用，但 VioGpu Resolution Service 不符合「執行中且自動啟動」。","VirtIO GPU driver is active, but VioGpu Resolution Service exists but is not both running and automatic.") + "\n\n" + virtioServiceGuidance()
         case .virtioActiveMissing:return tr("VirtIO GPU 驅動已啟用，但未找到 VioGpu Resolution Service。","VirtIO GPU driver is active, but VioGpu Resolution Service was not found.") + "\n\n" + virtioServiceGuidance()
         case .virtioActiveUnknown:return tr("VirtIO GPU 驅動已啟用，但無法讀取 VioGpu Resolution Service 的狀態。請在 Windows 服務中手動確認。","VirtIO GPU driver is active, but VioGpu Resolution Service status could not be determined. Check Windows Services manually.")
         case .wrongGuest:return tr("Windows 版本、架構或 VM UUID 不相符。","Windows version, architecture or VM UUID mismatch.")
