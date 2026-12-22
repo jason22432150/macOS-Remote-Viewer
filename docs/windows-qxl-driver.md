@@ -88,3 +88,5 @@ Fedora 0.1.302-1 官方 ISO 的 `viogpudo/w11/amd64`，INF 版本 `100.103.104.3
 上述套件的 CAT 可辨識 Microsoft Windows Hardware Compatibility Publisher 憑證；辨識憑證並不等同已在 Windows 驗證有效簽章。安裝前仍要求 Guest 確認三個 SHA-256 與 Windows 信任的有效簽章，安裝後回讀裝置。未測真實 Windows / PVE / Secure Boot 組合，不能把自動測試當成實機驗收。
 
 管理連線只使用 PVE API、系統 HTTPS 信任及固定 guest-exec 操作。沒有通用指令、任意網址、MCP 安裝介面、外部遙測或自動升級。參考：[PVE Agent API 實作](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu/Agent.pm)、[QEMU Guest Agent 介面](https://www.qemu.org/docs/master/interop/qemu-ga-ref.html)、[Microsoft PnPUtil 說明](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax)。
+
+0.1.302 x64 MSI 的固定 ProductCode 為 `{61CCDE52-1332-4922-8DBB-4E37FDF3FCB8}`，PackageCode 為 `{8D9321CF-DF3E-46A5-BEFC-FEBA73A477AC}`；即使版本文字相同，套件不同也不維護。

@@ -149,7 +149,7 @@ actor QXLManagement {
                   try await check(vm:hardware.uuid,install:false,adapter:.virtio,action:.service) == .serviceReady,
                   try await identity() == hardware else { throw QXLError.expired }
             try Task.checkCancellation()
-            guard await stillActive(), grant.until >= .now else { throw QXLError.expired }
+            guard await stillActive(), hardware == boundHardware, grant.until >= .now else { throw QXLError.expired }
             attemptedService = true
             do {
                 let result = try await check(vm:hardware.uuid,install:true,adapter:.virtio,action:.service)

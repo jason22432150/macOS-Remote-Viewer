@@ -158,6 +158,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: MacRemoteViewer-GuestRepair-kits
@@ -199,6 +202,11 @@ jobs:
           }
           Write-Output 'MRV_WINDOWS_GUEST_REPAIR_KIT_CHECK_ONLY_OK'
           exit 0
+
+      - name: Check fixed MSI identity and service feature without installing it
+        shell: powershell
+        run: |
+          ./GuestTools/test_viogpu_official_media.ps1 -KitScript 'windows-guest-kit/Repair-Display.ps1' -Scratch $env:RUNNER_TEMP
 
   spice-source-audit:
     runs-on: macos-15

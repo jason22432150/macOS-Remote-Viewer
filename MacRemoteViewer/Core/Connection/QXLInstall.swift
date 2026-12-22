@@ -167,6 +167,8 @@ extension QXLGuestCheck {
         $state=ReadDriver; if($state -ne 44){exit $state};
         $os=Get-CimInstance Win32_OperatingSystem;
         if([int]$os.BuildNumber -lt 22000 -or [int]$os.BuildNumber -gt 26200 -or ![Environment]::Is64BitProcess){exit 38};
+        $cpu=@(Get-CimInstance Win32_Processor);
+        if(!$cpu.Count -or @($cpu | Where-Object { $_.Architecture -ne 9 -or $_.AddressWidth -ne 64 }).Count){exit 38};
         $dev=@(Get-CimInstance Win32_PnPEntity | Where-Object { $_.Present -and $_.HardwareID -contains 'PCI\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01' });
         $signed=@(Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" | Where-Object { $_.DeviceID -eq $dev[0].PNPDeviceID -and $_.IsSigned -eq $true });
         if($dev.Count -ne 1 -or $signed.Count -ne 1 -or $signed[0].DriverVersion -ne '100.103.104.30200'){exit 38};
@@ -207,10 +209,8 @@ extension QXLGuestCheck {
           $record=$installed[0];
           if((MsiProperty $record 'InstallProperty' @('VersionString')) -cne '0.1.302' -or (MsiProperty $record 'InstallProperty' @('Transforms'))){exit 52};
           if(@(MsiProperty $installer 'PatchesEx' @($product,$null,4,15)).Count -ne 0){exit 52};
-          $db=$installer.OpenDatabase($path,0);
-          $summary=MsiProperty $db 'SummaryInformation' @(0);
-          $package=MsiProperty $summary 'Property' @(9);
-          if(!$package -or (MsiProperty $record 'InstallProperty' @('PackageCode')) -ne $package){exit 52};
+          $package='{8D9321CF-DF3E-46A5-BEFC-FEBA73A477AC}';
+          if((MsiProperty $record 'InstallProperty' @('PackageCode')) -ne $package){exit 52};
           $before=Features;
           if($before[$parent] -ne 3 -or $before[$feature] -ne 2){exit 54};
         """#
