@@ -29,7 +29,7 @@ struct MacRemoteViewerApp: App {
                     appDelegate.model.chooseFile()
                 }
                 .keyboardShortcut("o", modifiers: .command)
-                Button(appDelegate.model.settings.language == .zhHant ? "PVE Windows QXL 管理連線…" : "PVE Windows QXL managed session…") {
+                Button(appDelegate.model.settings.language == .zhHant ? "PVE Windows 顯示驅動管理連線…" : "PVE Windows display driver managed session…") {
                     appDelegate.model.qxlPanel = QXLPanel(binding:nil)
                 }
             }
