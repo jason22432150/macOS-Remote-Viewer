@@ -46,6 +46,28 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(state.active, mode(1024, 768))
         self.assertEqual(state.refresh, "60.00")
 
+    def test_kali_preferred_line_with_space_between_refresh_and_plus(self):
+        raw = randr().replace("   1280x800   59.96+ 59.81+ 59.91+",
+                              "   1280x800    59.96 +   59.81 +   59.91 +")
+        state = qxl.parse_randr(raw, "Virtual-1", "test-card")
+        self.assertEqual(state.active, mode(1024, 768))
+        self.assertEqual(state.preferred, mode(1280, 800))
+        for flags in ("*+", "* +", " * +", " *+"):
+            with self.subTest(flags=flags):
+                applied = randr("1280x800", "1280x800", "59.96").replace("59.96*+", "59.96" + flags)
+                state = qxl.parse_randr(applied, "Virtual-1", "test-card")
+                self.assertEqual((state.active, state.preferred, state.refresh),
+                                 (mode(1280, 800), mode(1280, 800), "59.96"))
+
+    def test_detached_flags_must_follow_one_numeric_rate_without_duplicates(self):
+        for flags in ("+ 59.96", "59.96+ +", "59.96 ++", "59.96* *", "+ 59.96 +", "59.96+ bad+"):
+            with self.subTest(flags=flags):
+                raw = randr().replace("59.96+ 59.81+ 59.91+", flags)
+                with self.assertRaises(qxl.Refused):
+                    qxl.parse_randr(raw, "Virtual-1", "test-card")
+        with self.assertRaises(qxl.Refused):
+            qxl.parse_randr(randr().replace("59.96+", "59.96* +"), "Virtual-1", "test-card")
+
     def test_preferred_absent_can_be_observed_but_never_guessed(self):
         self.assertIsNone(qxl.parse_randr(randr(preferred=None), "Virtual-1", "test-card").preferred)
 

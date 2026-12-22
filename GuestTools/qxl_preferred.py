@@ -82,6 +82,27 @@ def discover_qxl(root=DRM):
         raise Refused("Could not verify the QXL display in Linux DRM.") from exc
 
 
+def flagged_rates(tokens):
+    """Accept the xrandr columns for a number, current star and preferred plus."""
+    refresh, flags = None, ""
+    for token in tokens:
+        rate = REFRESH.fullmatch(token)
+        if rate:
+            if flags:
+                yield refresh, flags
+            refresh, flags = rate[1], rate[2] or ""
+        elif refresh is not None and token in ("*", "+", "*+", "+*"):
+            # xrandr pads the current column with a blank when only preferred
+            # is set, so a real field can be printed as "59.96 +".
+            flags += token
+            if flags.count("*") > 1 or flags.count("+") > 1:
+                raise Refused("Contradictory XRandR mode flags.")
+        else:
+            raise Refused("Could not verify the XRandR mode flags.")
+    if flags:
+        yield refresh, flags
+
+
 def parse_randr(raw, expected, identity):
     """Parse C-locale xrandr --query; never infer a preferred mode from the list order."""
     if len(raw) > MAX_OUTPUT or not VIRTUAL.fullmatch(expected):
@@ -123,15 +144,14 @@ def parse_randr(raw, expected, identity):
         marked = [rate for rate in rates if "*" in rate or "+" in rate]
         if marked and not dim:
             raise Refused("A current or preferred XRandR mode is not a plain size.")
-        for rate in marked:
-            match = REFRESH.fullmatch(rate)
-            if not match:
-                raise Refused("Could not verify the XRandR mode flags.")
-            size = Size(*(int(n) for n in dim.groups()))
-            if "+" in match[2]:
+        if not marked:
+            continue
+        size = Size(*(int(n) for n in dim.groups()))
+        for refresh, flags in flagged_rates(rates):
+            if "+" in flags:
                 preferred.add(size)
-            if "*" in match[2]:
-                active.append((size, match[1]))
+            if "*" in flags:
+                active.append((size, refresh))
     if len(active) != 1 or active[0][0] != desktop:
         raise Refused("Could not verify the active QXL mode.")
     if len(preferred) > 1:
