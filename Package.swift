@@ -9,7 +9,8 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        .library(name: "MacRemoteViewerCore", targets: ["MacRemoteViewerCore"])
+        .library(name: "MacRemoteViewerCore", targets: ["MacRemoteViewerCore"]),
+        .executable(name: "mrv-mcp", targets: ["MRVMCP"])
     ],
     targets: [
         .target(
@@ -21,6 +22,7 @@ let package = Package(
                 "Platform"
             ]
         ),
+        .executableTarget(name: "MRVMCP", dependencies: ["MacRemoteViewerCore"], path: "MCPTool"),
         .testTarget(
             name: "MacRemoteViewerCoreTests",
             dependencies: ["MacRemoteViewerCore"],

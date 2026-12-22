@@ -49,6 +49,9 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsConnectionFile
     case settingsDisplay
     case settingsDiagnostics
+    case localMCPDiagnostics
+    case localMCPDiagnosticsHelp
+    case localMCPDiagnosticsUnavailable
     case scrollDirection
     case scrollNatural
     case horizontalScrollCompatibility
@@ -201,6 +204,9 @@ public enum L10n {
         .settingsConnectionFile: "連線檔",
         .settingsDisplay: "畫面",
         .settingsDiagnostics: "診斷",
+        .localMCPDiagnostics: "本機 MCP 診斷",
+        .localMCPDiagnosticsHelp: "只讓同一個 macOS 使用者的 MCP 程式讀取工作階段狀態與近期事件。關閉後立即停止分享。不含帳密、主機位址、剪貼簿、畫面或原始日誌。",
+        .localMCPDiagnosticsUnavailable: "無法啟動本機診斷。確認沒有其他 App 執行個體後，關閉此選項再重開。",
         .scrollDirection: "滾輪方向",
         .scrollNatural: "與系統相同",
         .horizontalScrollCompatibility: "水平滾輪相容模式",
@@ -316,6 +322,9 @@ public enum L10n {
         .settingsConnectionFile: "Connection file",
         .settingsDisplay: "Display",
         .settingsDiagnostics: "Diagnostics",
+        .localMCPDiagnostics: "Local MCP Diagnostics",
+        .localMCPDiagnosticsHelp: "Allow MCP clients under your macOS user to read session status and recent events. Turning it off stops sharing. No credentials, host addresses, clipboard, screenshots, or raw logs.",
+        .localMCPDiagnosticsUnavailable: "Cannot start local diagnostics. Check for another App instance, then turn the setting off and back on.",
         .scrollDirection: "Scroll wheel direction",
         .scrollNatural: "Match system",
         .horizontalScrollCompatibility: "Horizontal scroll compatibility",

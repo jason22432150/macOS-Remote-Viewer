@@ -14,6 +14,10 @@ final class AppModel {
     let workspace: SessionWorkspace
 
     let importer = VVFileImporter()
+    private(set) var mcpDiagnosticsRunning = false
+    @ObservationIgnored private var mcpPublisher: MCPDiagnosticsSocket?
+    @ObservationIgnored private var mcpSampling: Task<Void, Never>?
+    @ObservationIgnored private var mcpJournal = MCPDiagnosticsJournal()
     @ObservationIgnored private var importTask: Task<Void, Never>?
 
     var session: SessionController? { workspace.selectedSession }
@@ -73,6 +77,7 @@ final class AppModel {
             }.value
             guard let self else { return }
             self.workspace.open(result.0)
+            self.publishMCPSnapshot()
             self.welcomeError = result.1
         }
     }
@@ -104,10 +109,55 @@ final class AppModel {
 
     func closeSession() {
         workspace.closeSelected()
+        publishMCPSnapshot()
     }
 
     func closeSession(_ sessionID: String) {
         workspace.close(sessionID)
+        publishMCPSnapshot()
+    }
+
+    /// Only the regular App launch attaches this observer. --mcp never
+    /// constructs an AppModel, and test probes never share their sessions.
+    func activateMCPSettings() {
+        settings.onMCPDiagnosticsChange = { [weak self] in self?.syncMCPDiagnostics() }
+        syncMCPDiagnostics()
+    }
+
+    func stopMCPDiagnostics() {
+        mcpSampling?.cancel()
+        mcpSampling = nil
+        mcpPublisher?.stop()
+        mcpPublisher = nil
+        mcpJournal = MCPDiagnosticsJournal()
+        mcpDiagnosticsRunning = false
+    }
+
+    private func syncMCPDiagnostics() {
+        guard settings.preferences.mcpDiagnosticsEnabled else {
+            stopMCPDiagnostics()
+            return
+        }
+        guard mcpPublisher == nil else { return }
+        mcpPublisher = try? MCPDiagnosticsSocket()
+        guard mcpPublisher != nil else { return }
+        mcpDiagnosticsRunning = true
+        publishMCPSnapshot()
+        mcpSampling = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.publishMCPSnapshot()
+            }
+        }
+    }
+
+    private func publishMCPSnapshot() {
+        guard let mcpPublisher else { return }
+        let now = MCPDiagnosticsSnapshot.now
+        let controllers = workspace.sessions.suffix(MCPDiagnosticsJournal.sessionLimit)
+        mcpJournal.update(controllers.map(\.mcpObservation), at: now, truncated: controllers.count < workspace.sessions.count)
+        mcpPublisher.publish(mcpJournal.snapshot(at: now))
     }
 
     /// 即使尚未寫入任何 log，也先建立資料夾再開啟 Finder。

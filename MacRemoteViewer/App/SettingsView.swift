@@ -131,6 +131,14 @@ struct SettingsView: View {
             }
 
             Section(L10n.string(.settingsDiagnostics, language: language)) {
+                Toggle(L10n.string(.localMCPDiagnostics, language: language),
+                       isOn: $settings.preferences.mcpDiagnosticsEnabled)
+                Text(L10n.string(.localMCPDiagnosticsHelp, language: language))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if settings.preferences.mcpDiagnosticsEnabled && !model.mcpDiagnosticsRunning {
+                    Text(L10n.string(.localMCPDiagnosticsUnavailable, language: language))
+                        .font(.footnote).foregroundStyle(.orange)
+                }
                 Toggle(
                     L10n.string(.recordLogs, language: language),
                     isOn: $settings.preferences.loggingEnabled

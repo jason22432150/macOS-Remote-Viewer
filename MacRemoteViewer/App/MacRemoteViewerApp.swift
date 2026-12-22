@@ -6,6 +6,18 @@ import Darwin
 import CocoaSpiceRenderer
 
 @main
+enum MacRemoteViewerEntrypoint {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.contains("--mcp") {
+            guard arguments.elementsEqual(["--mcp"]) else { Darwin.exit(64) }
+            MCPDiagnosticsCommand.run(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            return
+        }
+        MacRemoteViewerApp.main()
+    }
+}
+
 struct MacRemoteViewerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -153,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 安裝後立刻登錄文件類型，否則 Finder「打開方式」可能看不到這個 App。
         let arguments = ProcessInfo.processInfo.arguments
         if !isIntegrationProbe {
+            model.activateMCPSettings()
             LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
             presentMainWindowWhenReady()
             return
@@ -2215,6 +2228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.stopMCPDiagnostics()
         windowPresentationTask?.cancel()
         removePortableRegistry()
     }

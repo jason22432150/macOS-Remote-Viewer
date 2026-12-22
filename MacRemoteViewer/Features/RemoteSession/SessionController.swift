@@ -7,6 +7,42 @@ import Observation
 @Observable
 public final class SessionController: SpiceEngineDelegate, Identifiable {
     public let sessionID: String
+    // Never reuse the existing session/profile ID for external diagnostics.
+    @ObservationIgnored private let mcpID = UUID()
+
+    var mcpObservation: MCPSessionObservation {
+        let phase: MCPSessionObservation.Phase
+        let failure: MCPSessionObservation.Failure?
+        switch state {
+        case .idle: phase = .idle; failure = nil
+        case .parsing, .connecting: phase = .connecting; failure = nil
+        case .connected: phase = .connected; failure = nil
+        case .disconnecting: phase = .disconnecting; failure = nil
+        case .disconnected: phase = .disconnected; failure = nil
+        case .failed(let error):
+            phase = .failed
+            // Ignore associated payloads, even if supplied by a trusted engine.
+            switch error {
+            case .network: failure = .network
+            case .tls: failure = .tls
+            case .authenticationRejected: failure = .authentication
+            case .displayTimeout: failure = .displayTimeout
+            case .engineUnavailable: failure = .engine
+            default: failure = .other
+            }
+        }
+        let resize: MCPSessionObservation.Resize = switch resolutionPreference {
+        case .matchWindow: .matchWindow
+        case .preset: .preset
+        case .keepGuest: .keepGuest
+        }
+        return .init(id: mcpID, phase: phase,
+                     firstFrame: phase != .connected ? .notApplicable : hasRenderedFrame ? .rendered : firstFrameDelayed ? .delayed : .waiting,
+                     agent: !agent.isConnected ? .disconnected : agent.supportsMonitorsConfig ? .monitorsSupported : .monitorsUnsupported,
+                     retry: guestDidNotApplyResolution ? .exhausted : resolutionRetryTask != nil ? .scheduled : .notPending,
+                     resize: resize, requested: MCPDimensions(lastSentResolution), reported: MCPDimensions(displaySize),
+                     retryCount: resolutionRetryCount, firstFrameMilliseconds: firstFrameMilliseconds, failure: failure)
+    }
     /// `sessionID` 建立後不變，可供 `ForEach` 在非 MainActor 讀取。
     nonisolated public var id: String { sessionID }
     public private(set) var state: SessionState = .idle

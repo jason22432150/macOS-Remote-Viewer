@@ -7,7 +7,56 @@
 ## 下載與目前狀態
 
 - [v0.1.0-alpha.2](https://github.com/jason22432150/macOS-Remote-Viewer/releases/tag/v0.1.0-alpha.2) 是目前的 Apple Silicon ARM64 預發布安裝版，未經 Apple 公證。DMG 的最低 macOS 版本取決於該次建置及內嵌程式庫；Swift Core 的 macOS 14 基準不代表這份 DMG 支援 macOS 14。
-- [畫面尺寸問題 #1](https://github.com/jason22432150/macOS-Remote-Viewer/issues/1) 的修正仍在分支 `fix/issue-1-display-geometry`（`f3d54ea`，[CI #201](https://github.com/jason22432150/macOS-Remote-Viewer/actions/runs/48077473896)），**不包含在 Alpha 2**。真實 PVE 中「Guest 重開後卡在 64×64」和「先前 58 像素的高度差」仍需分開驗證。測試方式見 [PVE / macOS 實機回歸驗證](docs/runtime-validation.md)。
+- [畫面尺寸問題 #1](https://github.com/jason22432150/macOS-Remote-Viewer/issues/1) 的修正已經由 [PR #2](https://github.com/jason22432150/macOS-Remote-Viewer/pull/2) 合併至 `main`，**不包含在 Alpha 2**。真實 PVE 中「Guest 重開後卡在 64×64」和「先前 58 像素的高度差」仍需分開驗證。測試方式見 [PVE / macOS 實機回歸驗證](docs/runtime-validation.md)。
+
+## 本機 MCP 診斷（開發版，預設關閉）
+
+1. 使用包含此功能的 App 建置（**Alpha 2 正式下載沒有此功能**）。打開 **Mac Remote Viewer → 設定 → 診斷 → 本機 MCP 診斷**。保持 App 執行，可先接上一個工作階段。
+2. 在同一台 Mac、同一個 macOS 使用者下，手動設定 AI 客戶端。下例假設 App 放在 `/Applications`；若安裝位置不同，請改用實際的絕對路徑。不要用 `open -a` 或設定 URL。
+3. 先讓 AI 呼叫 `get_app_info`，再呼叫 `list_sessions` 取得工作階段 ID。例如：「只使用 Mac Remote Viewer 的 MCP 工具，列出工作階段，說明為什麼所選工作階段可能沒有套用解析度。」
+
+**Codex**：依 [Codex MCP 文件](https://developers.openai.com/codex/mcp)，在本機 `~/.codex/config.toml` 加入：
+
+```toml
+[mcp_servers.mac_remote_viewer]
+command = "/Applications/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer"
+args = ["--mcp"]
+```
+
+**Claude Code**：依 [Claude Code MCP 文件](https://code.claude.com/docs/en/mcp)，例如只在目前專案的本機設定加入：
+
+```bash
+claude mcp add --transport stdio --scope local mac-remote-viewer -- \
+  "/Applications/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer" --mcp
+```
+
+**Claude Desktop**：依 [本機 MCP 設定指南](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers)，開啟 Settings → Developer → Edit Config（`~/Library/Application Support/Claude/claude_desktop_config.json`）。把以下設定合併進原本的 JSON，再重新啟動客戶端：
+
+```json
+{
+  "mcpServers": {
+    "mac-remote-viewer": {
+      "command": "/Applications/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+| 工具 | 回傳內容 |
+| --- | --- |
+| `get_app_info` | MCP 版本、診斷資料是否可用 |
+| `list_sessions` | 不透明的工作階段 ID 與狀態 |
+| `get_connection_status` | 連線狀態、錯誤分類、是否已顯示首幀 |
+| `get_resolution_status` | 最近送出的尺寸、遠端回報尺寸、Agent 能力、重試狀態 |
+| `get_recent_events` | 近期抽樣的狀態轉換，可依工作階段篩選 |
+| `diagnose_session` | 依目前證據整理可能原因和下一步，不能保證是根因 |
+
+工作階段工具使用 `session_id`；事件工具另有選填 `limit`（1–64，預設 20）。資料約每 0.4 秒更新，只保留最多 32 個工作階段和 64 筆近 5 分鐘事件，不會存到磁碟。工作階段關閉後不再匯出，停用或 App 結束就不能讀取。若統計資料超過 3 秒未更新，也不會使用。
+
+只有本機 stdio 和同一 macOS 使用者的 Unix socket，無 HTTP、TCP、遠端控制、截圖、主機/IP、票證、剪貼簿、原始 `.vv` 或日誌。**AI 客戶端仍可能將工具結果傳給它使用的模型服務**，因此請只連接你信任的本機客戶端。預設不改其他 App 偏好、AI 設定或 VM，也不會自動安裝或新增用戶端設定。
+
+支援 [MCP 2026-07-28 與舊版握手](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)，含 2025-11-25、2025-06-18、2025-03-26 的 stdio。診斷資料 unavailable 時，先確認 App 正在執行、開關已開、客戶端不是在另一台電腦或遠端開發環境執行。
 
 ## 開發環境需求
 

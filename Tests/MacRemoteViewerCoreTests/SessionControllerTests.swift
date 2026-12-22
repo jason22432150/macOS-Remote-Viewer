@@ -4,6 +4,25 @@ import XCTest
 
 @MainActor
 final class SessionControllerTests: XCTestCase {
+    func testMCPProjectionUsesOpaqueIDAndNeverIncludesExistingPresentationData() throws {
+        let engine = MockEngine()
+        let controller = SessionController(engine: engine, sessionID: "private-session-display-token")
+        controller.open(try VVParser().parse(data: Data(Self.minimalVV().utf8)))
+        let connecting = controller.mcpObservation
+        XCTAssertEqual(connecting.phase, .connecting)
+        XCTAssertNotEqual(connecting.id.uuidString, controller.sessionID)
+        engine.delegate?.engineDidConnect()
+        XCTAssertEqual(controller.mcpObservation.firstFrame, .waiting)
+        engine.delegate?.engineDidFail(.unknown(code: "private-session-engine-detail"))
+        let failed = controller.mcpObservation
+        XCTAssertEqual(failed.id, connecting.id)
+        XCTAssertEqual(failed.failure, .other)
+        let payload = String(decoding: try JSONEncoder().encode(failed), as: UTF8.self)
+        XCTAssertFalse(payload.contains("private-session"))
+        XCTAssertFalse(payload.contains("host"))
+        XCTAssertFalse(payload.contains("ticket"))
+    }
+
     func testEngineFailureDiscardsArbitraryAssociatedPayload() throws {
         let engine = MockEngine()
         let controller = SessionController(engine: engine)

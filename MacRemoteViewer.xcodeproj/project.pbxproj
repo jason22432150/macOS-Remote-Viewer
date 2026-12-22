@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BC7C22D15066E15B00C72002 /* MCPStdio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71002 /* MCPStdio.swift */; };
+		BC7C22D15066E15B00C72001 /* MCPDiagnosticsSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71001 /* MCPDiagnosticsSocket.swift */; };
+		BC7C22D15066E15B00C72000 /* MCPDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71000 /* MCPDiagnostics.swift */; };
 		B00000000000D27586F53609 /* MacRemoteViewerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000F1F138DE9708 /* MacRemoteViewerApp.swift */; };
 		B000000000003F807EA82E17 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000038BF4126487E /* AppModel.swift */; };
 		B00000000000BE34AF3DB545 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B000000000005C73E136ACA2 /* ContentView.swift */; };
@@ -47,6 +50,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BC7C22D15066E15B00C71002 /* MCPStdio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPStdio.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71001 /* MCPDiagnosticsSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPDiagnosticsSocket.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71000 /* MCPDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPDiagnostics.swift"; sourceTree = "<group>"; };
 		B00000000000F1F138DE9708 /* MacRemoteViewerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MacRemoteViewerApp.swift"; sourceTree = "<group>"; };
 		B0000000000038BF4126487E /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppModel.swift"; sourceTree = "<group>"; };
 		B000000000005C73E136ACA2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ContentView.swift"; sourceTree = "<group>"; };
@@ -117,6 +123,9 @@
 			children = (
 				B00000000000F1F138DE9708 /* MacRemoteViewerApp.swift */,
 				B0000000000038BF4126487E /* AppModel.swift */,
+				BC7C22D15066E15B00C71002 /* MCPStdio.swift */,
+				BC7C22D15066E15B00C71001 /* MCPDiagnosticsSocket.swift */,
+				BC7C22D15066E15B00C71000 /* MCPDiagnostics.swift */,
 				B000000000005C73E136ACA2 /* ContentView.swift */,
 				B000000000005CC2858653F5 /* RemoteSessionView.swift */,
 				B00000000000967EA644DA22 /* SettingsView.swift */,
@@ -245,6 +254,9 @@
 			files = (
 				B00000000000D27586F53609 /* MacRemoteViewerApp.swift in Sources */,
 				B000000000003F807EA82E17 /* AppModel.swift in Sources */,
+				BC7C22D15066E15B00C72002 /* MCPStdio.swift in Sources */,
+				BC7C22D15066E15B00C72001 /* MCPDiagnosticsSocket.swift in Sources */,
+				BC7C22D15066E15B00C72000 /* MCPDiagnostics.swift in Sources */,
 				B00000000000BE34AF3DB545 /* ContentView.swift in Sources */,
 				B00000000000D5AE090D5720 /* RemoteSessionView.swift in Sources */,
 				B000000000009C2813DE458B /* SettingsView.swift in Sources */,
