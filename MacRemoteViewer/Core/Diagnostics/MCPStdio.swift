@@ -330,6 +330,10 @@ struct MCPStdio: Sendable {
                 case .firstFrame: entry["first_frame"] = event.firstFrame?.rawValue
                 case .retry: entry["retry"] = event.retry?.rawValue
                 case .displayReported, .resolutionRequest: entry["dimensions"] = dimensions(event.dimensions)
+                case .resolutionDelivery:
+                    entry["dimensions"] = dimensions(event.dimensions)
+                    entry["delivery_stage"] = event.deliveryStage?.rawValue
+                    entry["delivery_rejection"] = event.deliveryRejection?.rawValue
                 }
                 return entry
             }, "sampled": true])
@@ -363,7 +367,19 @@ struct MCPStdio: Sendable {
         ["session_id": session.id.uuidString, "state": session.phase.rawValue,
                 "requested": dimensions(session.requested), "guest_reported": dimensions(session.reported),
                 "first_frame": session.firstFrame.rawValue, "agent": session.agent.rawValue,
-                "retry": session.retry.rawValue, "retry_count": session.retryCount, "resize_mode": session.resize.rawValue]
+                "retry": session.retry.rawValue, "retry_count": session.retryCount, "resize_mode": session.resize.rawValue,
+                "delivery": delivery(session.resolutionDelivery)]
+    }
+
+    private func delivery(_ value: MCPResolutionDelivery?) -> Any {
+        guard let value else { return NSNull() }
+        return ["stage": value.stage.rawValue, "target": dimensions(value.target), "attempt": value.attempt,
+                "native_outcome": value.nativeOutcome?.rawValue as Any? ?? NSNull(),
+                "rejection": value.rejection?.rawValue as Any? ?? NSNull(),
+                "display_channel_id": value.displayChannelID as Any? ?? NSNull(),
+                "monitor_id": value.monitorID as Any? ?? NSNull(),
+                "agent_connected_at_dispatch": value.agentConnected as Any? ?? NSNull(),
+                "monitors_config_at_dispatch": value.monitorsCapable as Any? ?? NSNull()] as [String: Any]
     }
 
     private func toolResult(_ payload: [String: Any], error: Bool = false) -> [String: Any] {

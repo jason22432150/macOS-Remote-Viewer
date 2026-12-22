@@ -16,7 +16,10 @@ final class MCPStdioTests: XCTestCase {
         var state = MCPDiagnosticsJournal()
         state.update([.init(id: id, phase: .connected, firstFrame: .delayed, agent: .monitorsSupported,
                             retry: .exhausted, requested: .init(width: 1920, height: 1080),
-                            reported: .init(width: 1280, height: 720))], at: now)
+                            reported: .init(width: 1280, height: 720),
+                            resolutionDelivery: .init(.init(frame: .init(width: 1920, height: 1080), attempt: 4,
+                                stage: .queued, receipt: .init(outcome: .queued, channelID: 0, monitorID: 0,
+                                                               agentConnected: true, monitorsCapable: true))))], at: now)
         publisher.publish(state.snapshot(at: now))
         let input = Pipe(), output = Pipe()
         let done = DispatchSemaphore(value: 0)
@@ -101,6 +104,11 @@ final class MCPStdioTests: XCTestCase {
         XCTAssertEqual(try payload(15)["first_frame"] as? String, "delayed")
         XCTAssertEqual((try payload(16)["guest_reported"] as? [String: Int])?["width"], 1280)
         XCTAssertEqual((try payload(16)["requested"] as? [String: Int])?["width"], 1920)
+        let delivery = try XCTUnwrap(try payload(16)["delivery"] as? [String: Any])
+        XCTAssertEqual(delivery["stage"] as? String, "queued")
+        XCTAssertEqual(delivery["attempt"] as? Int, 4)
+        XCTAssertEqual(delivery["monitor_id"] as? Int, 0)
+        XCTAssertEqual(delivery["monitors_config_at_dispatch"] as? Bool, true)
         XCTAssertTrue((try payload(17)["events"] as? [[String: Any]])?.contains {
             ($0["dimensions"] as? [String: Int])?["width"] == 1920
         } == true)

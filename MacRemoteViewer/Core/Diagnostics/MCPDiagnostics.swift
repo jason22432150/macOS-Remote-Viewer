@@ -25,6 +25,36 @@ struct MCPDimensions: Codable, Equatable, Sendable {
     }
 }
 
+struct MCPResolutionDelivery: Codable, Equatable, Sendable {
+    let stage: ResolutionDeliveryStage
+    let target: MCPDimensions
+    let attempt: Int
+    let nativeOutcome: SpiceResolutionReceipt.Outcome?
+    let rejection: SpiceResolutionReceipt.Rejection?
+    let displayChannelID: Int?
+    let monitorID: Int?
+    let agentConnected: Bool?
+    let monitorsCapable: Bool?
+
+    init?(_ record: ResolutionDeliveryReport?) {
+        guard let record, let frame = MCPDimensions(record.frame), (1...1000).contains(record.attempt) else { return nil }
+        stage = record.stage
+        target = frame
+        attempt = record.attempt
+        nativeOutcome = record.receipt?.outcome
+        rejection = record.receipt?.rejection
+        displayChannelID = record.receipt?.channelID
+        monitorID = record.receipt?.monitorID
+        agentConnected = record.receipt?.agentConnected
+        monitorsCapable = record.receipt?.monitorsCapable
+    }
+
+    var valid: Bool {
+        (1...1000).contains(attempt) && displayChannelID.map { (0...65535).contains($0) } != false
+            && monitorID.map { (0...65535).contains($0) } != false
+    }
+}
+
 struct MCPSessionObservation: Codable, Equatable, Sendable {
     enum Phase: String, Codable, Sendable { case idle, connecting, connected, disconnecting, disconnected, failed }
     enum Agent: String, Codable, Sendable { case disconnected, monitorsUnsupported, monitorsSupported }
@@ -44,15 +74,17 @@ struct MCPSessionObservation: Codable, Equatable, Sendable {
     var retryCount: Int = 0
     var firstFrameMilliseconds: Int?
     var failure: Failure?
+    var resolutionDelivery: MCPResolutionDelivery?
 
     var valid: Bool {
         (0...1000).contains(retryCount)
             && firstFrameMilliseconds.map { (0...86_400_000).contains($0) } != false
+            && resolutionDelivery?.valid != false
     }
 }
 
 struct MCPDiagnosticEvent: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case sessionState, agentState, displayReported, firstFrame, resolutionRequest, retry }
+    enum Kind: String, Codable, Sendable { case sessionState, agentState, displayReported, firstFrame, resolutionRequest, resolutionDelivery, retry }
     let sessionID: UUID
     let at: UInt64
     let kind: Kind
@@ -61,6 +93,8 @@ struct MCPDiagnosticEvent: Codable, Equatable, Sendable {
     var firstFrame: MCPSessionObservation.FirstFrame?
     var retry: MCPSessionObservation.Retry?
     var dimensions: MCPDimensions?
+    var deliveryStage: ResolutionDeliveryStage?
+    var deliveryRejection: SpiceResolutionReceipt.Rejection?
 }
 
 struct MCPDiagnosticsSnapshot: Codable, Sendable {
@@ -106,6 +140,10 @@ struct MCPDiagnosticsJournal {
             case .retry: event.retry = observation.retry
             case .displayReported: event.dimensions = observation.reported
             case .resolutionRequest: event.dimensions = observation.requested
+            case .resolutionDelivery:
+                event.dimensions = observation.resolutionDelivery?.target
+                event.deliveryStage = observation.resolutionDelivery?.stage
+                event.deliveryRejection = observation.resolutionDelivery?.rejection
             }
             events.append(event)
         }
@@ -116,6 +154,7 @@ struct MCPDiagnosticsJournal {
             if p?.reported != s.reported { append(.displayReported, s) }
             if p?.firstFrame != s.firstFrame { append(.firstFrame, s) }
             if p?.requested != s.requested { append(.resolutionRequest, s) }
+            if p?.resolutionDelivery != s.resolutionDelivery { append(.resolutionDelivery, s) }
             if p?.retry != s.retry || p?.retryCount != s.retryCount { append(.retry, s) }
         }
         if events.count > Self.eventLimit { events.removeFirst(events.count - Self.eventLimit) }
@@ -133,6 +172,7 @@ struct MCPDiagnosis {
         case connecting, disconnected, failed, noAgent, monitorsUnsupported, guestResolutionPreserved
         case noResolutionRequest, noReportedDimensions, firstFrameDelayed, waitingForFirstFrame
         case resolutionRetrying, resolutionNotApplied, resolutionPending, noIssueObserved
+        case nativeResolutionRejected, resolutionDeliveryUnconfirmed
 
         var nextStep: String {
             switch self {
@@ -147,7 +187,9 @@ struct MCPDiagnosis {
             case .firstFrameDelayed: "Check whether the boot/login screen appears in PVE; compare with another viewer on the same VM."
             case .waitingForFirstFrame: "Wait briefly and refresh the status; a connected channel does not mean a frame rendered."
             case .resolutionRetrying: "Wait for the existing retry to finish, then compare the requested and reported dimensions."
-            case .resolutionNotApplied: "Compare the guest display settings and a second SPICE viewer on the same VM. Do not change the guest automatically."
+            case .resolutionNotApplied: "The local worker queued a request, but the guest did not report the target. Compare the same mode in the guest and a second SPICE viewer."
+            case .nativeResolutionRejected: "The local worker did not queue the request. Inspect its rejection and the connected Agent state before attempting another resize."
+            case .resolutionDeliveryUnconfirmed: "There is no native queue receipt for this target. Do not infer the guest rejected it; check the display and Agent state."
             case .resolutionPending: "Refresh the requested and reported sizes to see whether the guest applies the request."
             case .noIssueObserved: "Compare the current viewer and guest display if the issue is still visible; this snapshot does not rule one out."
             }
@@ -165,7 +207,10 @@ struct MCPDiagnosis {
         if s.resize == .keepGuest { result.append(.guestResolutionPreserved) }
         else if s.agent == .disconnected { result.append(.noAgent) }
         else if s.agent == .monitorsUnsupported { result.append(.monitorsUnsupported) }
-        else if s.retry == .exhausted { result.append(.resolutionNotApplied) }
+        else if s.resolutionDelivery?.stage == .rejected { result.append(.nativeResolutionRejected) }
+        else if s.retry == .exhausted {
+            result.append(s.resolutionDelivery?.nativeOutcome == .queued ? .resolutionNotApplied : .resolutionDeliveryUnconfirmed)
+        }
         else if s.retry == .scheduled { result.append(.resolutionRetrying) }
         else if let requested = s.requested, let reported = s.reported, requested != reported { result.append(.resolutionPending) }
         else if s.reported == nil { result.append(.noReportedDimensions) }

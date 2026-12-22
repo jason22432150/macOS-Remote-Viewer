@@ -48,6 +48,12 @@ final class MCPDiagnosticsTests: XCTestCase {
         item.requested = MCPDimensions(width: 1920, height: 1080)
         item.reported = MCPDimensions(width: 1280, height: 720)
         item.retry = .exhausted
+        XCTAssertEqual(MCPDiagnosis(item).causes, [.resolutionDeliveryUnconfirmed])
+        item.resolutionDelivery = MCPResolutionDelivery(.init(frame: .init(width: 1920, height: 1080), attempt: 1,
+                                                               stage: .rejected, receipt: .init(outcome: .rejected, rejection: .queueRejected)))
+        XCTAssertEqual(MCPDiagnosis(item).causes, [.nativeResolutionRejected])
+        item.resolutionDelivery = MCPResolutionDelivery(.init(frame: .init(width: 1920, height: 1080), attempt: 2,
+                                                               stage: .queued, receipt: .init(outcome: .queued)))
         XCTAssertEqual(MCPDiagnosis(item).causes, [.resolutionNotApplied])
     }
 }

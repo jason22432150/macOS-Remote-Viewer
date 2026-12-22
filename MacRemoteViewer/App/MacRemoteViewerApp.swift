@@ -218,7 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runLoopbackSpiceAgentProbe(file: URL(fileURLWithPath: arguments[index + 1]),
                                        full: arguments[index + 2].hasSuffix("full"),
                                        monitor: arguments[index + 2].hasPrefix("monitor-"),
-                                       resize: arguments[index + 2] == "monitor-resize-full")
+                                       resize: ["monitor-resize-full", "monitor-resize-1280-full"].contains(arguments[index + 2]),
+                                       differential: arguments[index + 2] == "monitor-resize-1280-full")
         } else if let index = arguments.firstIndex(of: "--loopback-spice-auth-probe") {
             guard index + 1 < arguments.count else { Darwin.exit(2) }
             runLoopbackSpiceAuthProbe(file: URL(fileURLWithPath: arguments[index + 1]))
@@ -1774,7 +1775,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runLoopbackSpiceAgentProbe(file: URL, full: Bool, monitor: Bool, resize: Bool) {
+    private func runLoopbackSpiceAgentProbe(file: URL, full: Bool, monitor: Bool, resize: Bool,
+                                            differential: Bool) {
         Task { @MainActor in
             let controller = SessionController(engine: SpiceEngineAdapter(),
                 resolutionDebounce: .zero, resolutionRetryDelay: resize ? .seconds(3) : .seconds(1),
@@ -1813,7 +1815,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 var requested = false
                 var unapplied = false
                 let originalFrame = RemoteFrame(width: 640, height: 480)
-                let targetFrame = RemoteFrame(width: 1024, height: 768)
+                let targetFrame = differential ? RemoteFrame(width: 1280, height: 800)
+                    : RemoteFrame(width: 1024, height: 768)
+                let targetLabel = "\(targetFrame.width)x\(targetFrame.height)"
+                var sawQueue = false
+                var appliedAttempt: Int?
                 var resized = false
                 while ContinuousClock.now < deadline {
                     resizeCanvas?.attachRendererIfNeeded()
@@ -1849,14 +1855,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 controller.updateViewportSize(CGSize(width: 1024, height: 768))
                             }
                             requested = true
-                            print("MRV_AGENT_MONITOR_TARGET 1024x768")
+                            print("MRV_AGENT_MONITOR_TARGET \(targetLabel)")
+                        }
+                        if differential && requested && !sawQueue, let trace = controller.resolutionDelivery,
+                           trace.frame == targetFrame, trace.receipt?.outcome == .queued,
+                           trace.receipt?.channelID == 0, trace.receipt?.monitorID == 0,
+                           trace.receipt?.agentConnected == true, trace.receipt?.monitorsCapable == true {
+                            sawQueue = true
+                            print("MRV_AGENT_MONITOR_SUBMISSION_QUEUED")
                         }
                         if resize && requested && !resized && controller.displaySize == targetFrame &&
                             colors.contains(0x00ffff) && colors.contains(0xff00ff) &&
                             resizeCanvas?.smokeMappingMatches(targetFrame) == true && controller.hasRenderedFrame &&
-                            !controller.guestDidNotApplyResolution {
+                            !controller.guestDidNotApplyResolution,
+                            !differential || (sawQueue && controller.resolutionDelivery?.stage == .guestReportedTarget) {
                             resized = true
-                            print("MRV_AGENT_RESIZE_APPLIED_OK 1024x768 pixels=cyan,magenta mapping=ok")
+                            if differential {
+                                appliedAttempt = controller.resolutionDelivery?.attempt
+                                print("MRV_AGENT_MONITOR_REPORT_APPLIED")
+                            }
+                            print("MRV_AGENT_RESIZE_APPLIED_OK \(targetLabel) pixels=cyan,magenta mapping=ok")
                         }
                         if monitor && requested && controller.guestDidNotApplyResolution && !unapplied {
                             guard !resize, full, controller.displaySize == originalFrame else { throw SessionError.cancelled }
@@ -1868,6 +1886,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 guard requested, unapplied == (full && !resize),
                                       controller.displaySize == (resize ? targetFrame : originalFrame),
                                       (!resize || resized),
+                                      (!differential || (sawQueue && appliedAttempt != nil &&
+                                                         appliedAttempt == controller.resolutionDelivery?.attempt)),
                                       !controller.guestDidNotApplyResolution else { throw SessionError.cancelled }
                                 print("MRV_AGENT_MONITOR_OFFLINE_OK")
                             }

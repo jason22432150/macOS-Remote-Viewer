@@ -82,6 +82,36 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertTrue(otherEngine.requestedResolutions.isEmpty)
     }
 
+    func testResolutionReceiptDoesNotIndicateApplicationAndRejectsStaleAttempts() throws {
+        let engine = MockEngine(), c = SessionController(engine: engine, resolutionDebounce: .zero,
+                                                         resolutionRetryDelay: .zero)
+        c.open(try VVParser().parse(data: Data(Self.minimalVV().utf8)))
+        engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1024, height: 768))
+        engine.delegate?.engineDidUpdateAgent(.init(isConnected: true, supportsMonitorsConfig: true))
+        c.updateViewportSize(.init(width: 1280, height: 800))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .requested)
+        engine.resolutionReceipts[0](.init(outcome: .waitingDisplay))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .waitingDisplay)
+        engine.resolutionReceipts[0](.init(outcome: .queued, channelID: 0, monitorID: 0,
+                                           agentConnected: true, monitorsCapable: true))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .queued)
+        XCTAssertEqual(c.displaySize, .init(width: 1024, height: 768))
+        c.updateViewportSize(.init(width: 1920, height: 1080))
+        engine.resolutionReceipts[0](.init(outcome: .rejected, rejection: .missingMainChannel))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .requested)
+        engine.resolutionReceipts[1](.init(outcome: .rejected, rejection: .agentDisconnected))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .rejected)
+        XCTAssertEqual(c.resolutionDelivery?.receipt?.rejection, .agentDisconnected)
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1920, height: 1080))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .guestReportedTarget)
+        XCTAssertEqual(c.resolutionDelivery?.receipt?.rejection, .agentDisconnected)
+        c.cancel()
+        XCTAssertNil(c.resolutionDelivery)
+        engine.resolutionReceipts[1](.init(outcome: .queued))
+        XCTAssertNil(c.resolutionDelivery)
+    }
+
     func testEngineFailureDiscardsArbitraryAssociatedPayload() throws {
         let engine = MockEngine()
         let controller = SessionController(engine: engine)
@@ -865,6 +895,7 @@ private final class MockEngine: SpiceEngineing {
     var didReleaseKeys = false
     var attachedRenderer: AnyObject?
     var detachedRenderer: AnyObject?
+    var resolutionReceipts: [@MainActor @Sendable (SpiceResolutionReceipt) -> Void] = []
     var requestedResolutions: [CGSize] = []
     var clearPendingResolutionCount = 0
     func clearPendingResolution() { clearPendingResolutionCount += 1 }
@@ -895,6 +926,11 @@ private final class MockEngine: SpiceEngineing {
             attachedRenderer = nil
         }
     }
+    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void) {
+        requestResolution(size)
+        resolutionReceipts.append(receipt)
+    }
+
     func requestResolution(_ size: CGSize) {
         requestedResolutions.append(size)
     }

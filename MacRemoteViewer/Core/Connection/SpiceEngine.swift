@@ -11,6 +11,39 @@ public struct RemoteFrame: Sendable, Equatable {
     }
 }
 
+/// An acknowledgement from the local display worker, not from the guest.
+public struct SpiceResolutionReceipt: Sendable, Equatable {
+    public enum Outcome: String, Sendable, Codable { case waitingDisplay, queued, rejected }
+    public enum Rejection: String, Sendable, Codable { case missingMainChannel, agentDisconnected, queueRejected }
+    public let outcome: Outcome
+    public let rejection: Rejection?
+    public let channelID: Int?
+    public let monitorID: Int?
+    public let agentConnected: Bool?
+    public let monitorsCapable: Bool?
+
+    public init(outcome: Outcome, rejection: Rejection? = nil, channelID: Int? = nil, monitorID: Int? = nil,
+                agentConnected: Bool? = nil, monitorsCapable: Bool? = nil) {
+        self.outcome = outcome
+        self.rejection = rejection
+        self.channelID = channelID.flatMap { (0...65535).contains($0) ? $0 : nil }
+        self.monitorID = monitorID.flatMap { (0...65535).contains($0) ? $0 : nil }
+        self.agentConnected = agentConnected
+        self.monitorsCapable = monitorsCapable
+    }
+}
+
+enum ResolutionDeliveryStage: String, Sendable, Codable {
+    case requested, waitingDisplay, queued, rejected, guestReportedTarget
+}
+
+struct ResolutionDeliveryReport: Sendable, Equatable {
+    let frame: RemoteFrame
+    let attempt: Int
+    var stage: ResolutionDeliveryStage = .requested
+    var receipt: SpiceResolutionReceipt?
+}
+
 public struct MouseEvent: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         case move
@@ -93,6 +126,7 @@ public protocol SpiceEngineing: AnyObject {
     /// 分頁切走時畫面會被卸載，必須先從 display 拿掉 renderer，避免指向已釋放的 Metal 視圖。
     func detachDisplayRenderer(_ renderer: AnyObject)
     func requestResolution(_ size: CGSize)
+    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void)
     func clearPendingResolution()
     /// 多 session 時只讓作用中連線同步剪貼簿。
     func setClipboardSharingEnabled(_ enabled: Bool)
@@ -101,6 +135,11 @@ public protocol SpiceEngineing: AnyObject {
 }
 
 public extension SpiceEngineing {
+    // Legacy/synthetic engines that cannot observe the native queue only
+    // provide a local request; do not invent a receipt.
+    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void) {
+        requestResolution(size)
+    }
     func clearPendingResolution() {}
     var usesServerMouseMode: Bool { false }
     func requestRelativeMouseMode(_ enabled: Bool) {}
