@@ -9,16 +9,26 @@ import CocoaSpiceRenderer
 struct MacRemoteViewerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    var body: some Scene {
-        // 單一 `Window`：Finder 雙擊不可再建 WindowGroup 場景。
-        // 第二扇主窗會對同一 SPICE session 再掛 Metal renderer，畫面會黑掉或卡住。
-        Window("Mac Remote Viewer", id: "main") {
+    @Environment(\.openWindow) private var openWindow
+
+    private var workspace: some Scene {
+        // Register from the App, not ContentView: a document may arrive before any
+        // content view exists. Opening this unique Window reuses an existing scene.
+        let open = openWindow
+        appDelegate.openWorkspace = { open(id: "main") }
+        return Window("Mac Remote Viewer", id: "main") {
             ContentView()
-                .background(MainWorkspaceWindowMarker())
+                .background(MainWorkspaceWindowMarker(attached: appDelegate.workspaceAttached))
                 .environment(appDelegate.model)
                 .environment(appDelegate.model.settings)
                 .environment(\.locale, appDelegate.model.settings.language.locale)
         }
+    }
+
+    var body: some Scene {
+        // 單一 `Window`：Finder 雙擊不可再建 WindowGroup 場景。
+        // 第二扇主窗會對同一 SPICE session 再掛 Metal renderer，畫面會黑掉或卡住。
+        workspace
         // Finder 開檔只走 AppDelegate；SwiftUI 若也收 external event 會重建 ContentView，
         // 第一個連線的 Metal renderer 會被卸掉，畫面卡住。
         .handlesExternalEvents(matching: [])
@@ -61,13 +71,25 @@ struct MacRemoteViewerApp: App {
 /// Only the actual SwiftUI main scene carries this marker. Settings and
 /// synthetic workspace windows must never become the file-open target.
 private struct MainWorkspaceWindowMarker: NSViewRepresentable {
+    let attached: @MainActor (NSWindow) -> Void
     func makeNSView(context: Context) -> MainWorkspaceWindowMarkerView {
-        MainWorkspaceWindowMarkerView(frame: .zero)
+        let view = MainWorkspaceWindowMarkerView(frame: .zero)
+        view.attached = attached
+        return view
     }
     func updateNSView(_ nsView: MainWorkspaceWindowMarkerView, context: Context) {}
 }
 
 private final class MainWorkspaceWindowMarkerView: NSView {
+    var attached: (@MainActor (NSWindow) -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        Task { @MainActor [weak self, weak window] in
+            guard let self, let window, self.window === window else { return }
+            self.attached?(window)
+        }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -97,6 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private var isIntegrationProbe: Bool { probeLaunch == .allowed }
     private var portableRegistryDirectory: URL?
+    var openWorkspace: (@MainActor () -> Void)?
+    private var documentDeadline: ContinuousClock.Instant?
+    private var requestedScene = false
+    private var launchFinished = false
     private var windowPresentationTask: Task<Void, Never>?
     /// 已在畫面上、帶 Metal 的那扇主窗。關多餘窗時必須對這個物件，不可改選最前面那扇。
     private weak var keptMainWindow: NSWindow?
@@ -136,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard !urls.isEmpty else { return }
-        presentMainWindowWhenReady()
+        requestDocumentWindow()
         incomingFiles.handle(urls)
         closeExtraMainWindowsAfterSceneUpdate()
     }
@@ -146,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("MRV_PROBE_IGNORED_OPEN_FILE")
             return true
         }
-        presentMainWindowWhenReady()
+        requestDocumentWindow()
         incomingFiles.handle([URL(fileURLWithPath: filename)])
         closeExtraMainWindowsAfterSceneUpdate()
         return true
@@ -173,7 +199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         if !isIntegrationProbe {
             LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
-            presentMainWindowWhenReady()
+            launchFinished = true
+            if documentDeadline != nil { presentMainWindowWhenReady() }
             return
         } else if arguments.contains("--startup-smoke-test") {
             // Startup smoke still requires the actual main window.
@@ -2196,6 +2223,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     try await Task.sleep(for: .milliseconds(100))
                 }
+                // Test AppKit ordering independently of the unscriptable physical Finder/Dock.
+                guard let main = NSApp.windows.first(where:AppWindowPresenter.isWorkspaceWindow) else {
+                    throw SessionError.engineUnavailable
+                }
+                let auxiliary = NSWindow(contentRect:NSRect(x:0,y:0,width:280,height:150),
+                                         styleMask:[.titled,.closable],backing:.buffered,defer:false)
+                auxiliary.isReleasedWhenClosed = false
+                auxiliary.makeKeyAndOrderFront(nil)
+                main.miniaturize(nil)
+                let outcome = AppWindowPresenter.present(application:NSApp,keeping:main)
+                guard outcome.keptWindow === main, auxiliary.isVisible, !main.isMiniaturized,
+                      NSApp.windows.filter(AppWindowPresenter.isWorkspaceWindow).count == 1 else {
+                    throw SessionError.engineUnavailable
+                }
+                auxiliary.close()
+                print("MRV_PRESENTATION_REUSES_WORKSPACE_OK")
                 // No live sessions or GPU work in this startup-only probe.
                 // Verify the actual native admission/drain/restart mechanism.
                 guard CSMain.shared.mrvVerifyWorkerLifecycle() else {
@@ -2242,8 +2285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         guard probeLaunch == .normal else { return false }
-        presentMainWindowWhenReady()
-        return true
+        requestDocumentWindow()
+        return false // Reopen handled by the unique workspace scene.
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -2254,6 +2297,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Finder 開檔可能早於 scene、解除最小化或應用程式 activation 完成。
     /// 一次明確使用者操作只允許短暫、有上限的重試；已取得前景立即停止。
+    private func requestDocumentWindow() {
+        documentDeadline = .now + .seconds(10)
+        requestedScene = false
+        if launchFinished { presentMainWindowWhenReady() }
+    }
+
+    private var documentPending: Bool {
+        guard let deadline = documentDeadline else { return false }
+        return .now <= deadline
+    }
+
+    func workspaceAttached(_ window: NSWindow) {
+        // Marker insertions also happen during ordinary layout. Never activate for those.
+        guard launchFinished, documentPending, AppWindowPresenter.isWorkspaceWindow(window) else { return }
+        presentMainWindowWhenReady()
+    }
+
     private func presentMainWindowWhenReady() {
         windowPresentationTask?.cancel()
         let presented = presentAndRememberMainWindow()
@@ -2265,7 +2325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 // Do not raise again if the asynchronous activation already succeeded.
-                if self.isRememberedMainWindowPresented() { return }
+                if self.isRememberedMainWindowPresented() { self.documentDeadline = nil; return }
                 if self.presentAndRememberMainWindow() { return }
             }
         }
@@ -2301,10 +2361,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func presentAndRememberMainWindow() -> Bool {
+        if documentPending, !requestedScene,
+           !NSApp.windows.contains(where: AppWindowPresenter.isWorkspaceWindow),
+           let openWorkspace {
+            requestedScene = true
+            openWorkspace()
+        }
         let outcome = AppWindowPresenter.present(application: NSApp, keeping: keptMainWindow)
-        keptMainWindow = outcome.keptWindow
+        if let kept = outcome.keptWindow { keptMainWindow = kept }
         logWindowOutcome(outcome)
-        return isRememberedMainWindowPresented()
+        let presented = isRememberedMainWindowPresented()
+        if presented { documentDeadline = nil }
+        return presented
     }
 
     private func logWindowOutcome(_ outcome: WindowPresentationOutcome) {
@@ -2337,7 +2405,8 @@ enum AppWindowPresenter {
         let candidates = windows.map(candidate(from:))
         let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         let action = WindowPresentationPolicy.action(for: candidates, rememberedIndex: rememberedIndex)
-        activate(application)
+        if case .none = action { /* Activation alone only raises the Dock icon. */ }
+        else { activate(application) }
         switch action {
         case .none:
             break
