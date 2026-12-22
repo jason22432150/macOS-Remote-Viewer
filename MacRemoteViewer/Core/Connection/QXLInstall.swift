@@ -193,19 +193,28 @@ extension QXLGuestCheck {
           if((Get-FileHash -InputStream $lock -Algorithm SHA256).Hash -ne $pin){exit 34};
           $installer=New-Object -ComObject WindowsInstaller.Installer;
           function MsiProperty($obj,$name,[object[]]$arguments) {
-            $obj.GetType().InvokeMember($name,[Reflection.BindingFlags]::GetProperty,$null,$obj,$arguments)
-          };
+            $flags=[Reflection.BindingFlags]::GetProperty;
+            $value=$obj.GetType().InvokeMember($name,$flags,$null,$obj,$arguments);
+            if($name -in 'Features','ProductsEx','PatchesEx'){
+              if($null -eq $value){throw 'missing MSI collection'};
+              $count=[int]$value.GetType().InvokeMember('Count',$flags,$null,$value,@());
+              if($count -lt 0 -or $count -gt 2048){throw 'invalid MSI collection length'};
+              for($i=0;$i -lt $count;$i++){
+                $value.GetType().InvokeMember('Item',$flags,$null,$value,@([int]$i))
+              }
+            } else { $value }
+          }
           function Features {
             $states=@{};
             foreach($id in (MsiProperty $installer 'Features' @($product))){
               if($states.ContainsKey($id)){throw 'duplicate feature'};
-              $s=[int](MsiProperty $installer 'FeatureState' @($product,$id));
+              $s=[int](MsiProperty $installer 'FeatureState' @($product,[string]$id));
               if($s -notin 1,2,3,4){throw 'unknown feature state'};$states[$id]=$s
             };
             return $states
           };
           $installed=@(MsiProperty $installer 'ProductsEx' @($product,'S-1-1-0',7));
-          if($installed.Count -ne 1 -or $installed[0].Context -ne 4 -or $installed[0].State -ne 5){exit 52};
+          if($installed.Count -ne 1 -or (MsiProperty $installed[0] 'Context' @()) -ne 4 -or (MsiProperty $installed[0] 'State' @()) -ne 5){exit 52};
           $record=$installed[0];
           if((MsiProperty $record 'InstallProperty' @('VersionString')) -cne '0.1.302' -or (MsiProperty $record 'InstallProperty' @('Transforms'))){exit 52};
           if(@(MsiProperty $installer 'PatchesEx' @($product,'',4,15)).Count -ne 0){exit 52};

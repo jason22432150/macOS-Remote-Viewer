@@ -11,6 +11,8 @@ final class VioGpuServicePolicyTests: XCTestCase {
         function FixtureMsi($obj,$name,[object[]]$arguments) {
           switch($name){
             'ProductsEx' {if($case -eq 'product'){return};return @{Context=4;State=5}}
+            'Context' {return 4}
+            'State' {return 5}
             'PatchesEx' {if($case -eq 'patched'){return 'patch'};return}
             'InstallProperty' {
                switch($arguments[0]){
@@ -51,9 +53,12 @@ final class VioGpuServicePolicyTests: XCTestCase {
             let lock=try XCTUnwrap(program.range(of:"$lock=[IO.File]::Open"))
             let e=try XCTUnwrap(program.range(of:"try {",range:lock.upperBound..<program.endIndex))
             program.replaceSubrange(lock.lowerBound..<e.lowerBound,with:"$lock=[IO.MemoryStream]::new();")
+            let comStart=try XCTUnwrap(program.range(of:"function MsiProperty("))
+            let comEnd=try XCTUnwrap(program.range(of:"function Features {",range:comStart.upperBound..<program.endIndex))
+            program.replaceSubrange(comStart.lowerBound..<comEnd.lowerBound,with:"function MsiProperty($obj,$name,[object[]]$arguments){ FixtureMsi $obj $name $arguments };\n")
             program=program.replacingOccurrences(of:"(Get-FileHash -InputStream $lock -Algorithm SHA256).Hash",with:"$(if($case -eq 'hash'){'bad'}else{$pin})")
                 .replacingOccurrences(of:"New-Object -ComObject WindowsInstaller.Installer",with:"@{}")
-                .replacingOccurrences(of:"$obj.GetType().InvokeMember($name,[Reflection.BindingFlags]::GetProperty,$null,$obj,$arguments)",with:"FixtureMsi $obj $name $arguments")
+
                 .replacingOccurrences(of:"Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'",with:"'MSI fixture only'")
                 .replacingOccurrences(of:"Start-Process -FilePath",with:"InvokeFixtureInstaller -FilePath")
                 .replacingOccurrences(of:#"\bexit\b"#,with:"return",options:.regularExpression)

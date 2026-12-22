@@ -8,15 +8,23 @@ $url='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-v
 # per-machine product's registration; doesn't log the product name, modify it or run an installer.
 $msi=New-Object -ComObject WindowsInstaller.Installer
 function MsiProperty($obj,$name,[object[]]$arguments) {
-  try { $obj.GetType().InvokeMember($name,[Reflection.BindingFlags]::GetProperty,$null,$obj,$arguments) }
-  catch { throw ("Windows Installer read-only call "+$name+" failed: "+$_.Exception.Message) }
+  $flags=[Reflection.BindingFlags]::GetProperty;
+  $value=$obj.GetType().InvokeMember($name,$flags,$null,$obj,$arguments);
+  if($name -in 'Features','ProductsEx','PatchesEx'){
+    if($null -eq $value){throw 'missing MSI collection'};
+    $count=[int]$value.GetType().InvokeMember('Count',$flags,$null,$value,@());
+    if($count -lt 0 -or $count -gt 2048){throw 'invalid MSI collection length'};
+    for($i=0;$i -lt $count;$i++){
+      $value.GetType().InvokeMember('Item',$flags,$null,$value,@([int]$i))
+    }
+  } else { $value }
 }
 $uninstall='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
 $code=Get-ItemProperty $uninstall | Where-Object { $_.WindowsInstaller -eq 1 -and $_.PSChildName -match '^\{[A-Fa-f0-9-]{36}\}$' } |
   ForEach-Object { [string]$_.PSChildName } | Where-Object { (MsiProperty $msi 'ProductState' @([string]$_)) -eq 5 } | Select-Object -First 1
 if(!$code){throw 'No registered machine MSI in hosted runner registry for the read-only fixture'}
 $registered=@(MsiProperty $msi 'ProductsEx' @([string]$code,'S-1-1-0',7))
-$entry=$registered | Where-Object { $_.Context -eq 4 -and $_.State -eq 5 } | Select-Object -First 1
+$entry=$registered | Where-Object { (MsiProperty $_ 'Context' @()) -eq 4 -and (MsiProperty $_ 'State' @()) -eq 5 } | Select-Object -First 1
 if(!$entry){throw ("Known installed product lookup returned "+$registered.Count+" items; contexts="+($registered.Context -join ',')+" states="+($registered.State -join ','))}
 $null=MsiProperty $entry 'InstallProperty' @('VersionString')
 $null=MsiProperty $entry 'InstallProperty' @('PackageCode')
