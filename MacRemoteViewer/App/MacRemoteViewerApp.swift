@@ -210,16 +210,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runLoopbackSpiceClipboardProbe(file: URL(fileURLWithPath: arguments[index + 1]))
         } else if let index = arguments.firstIndex(of: "--loopback-spice-agent-probe") {
             guard arguments.count == index + 3,
-                  ["full", "limited", "monitor-full", "monitor-limited", "monitor-resize-full", "monitor-stress-full"].contains(arguments[index + 2]) else { Darwin.exit(2) }
-            if arguments[index + 2] == "monitor-stress-full" {
+                  let scenario = IntegrationProbeLaunch.SpiceAgentScenario(rawValue: arguments[index + 2])
+            else { Darwin.exit(2) }
+            if scenario == .monitorStress {
                 runLoopbackResizeStressProbe(file: URL(fileURLWithPath: arguments[index + 1]))
                 return
             }
             runLoopbackSpiceAgentProbe(file: URL(fileURLWithPath: arguments[index + 1]),
-                                       full: arguments[index + 2].hasSuffix("full"),
-                                       monitor: arguments[index + 2].hasPrefix("monitor-"),
-                                       resize: ["monitor-resize-full", "monitor-resize-1280-full"].contains(arguments[index + 2]),
-                                       differential: arguments[index + 2] == "monitor-resize-1280-full")
+                                       full: scenario.rawValue.hasSuffix("full"),
+                                       monitor: scenario.rawValue.hasPrefix("monitor-"),
+                                       resize: scenario == .monitorResize || scenario == .monitorResize1280,
+                                       differential: scenario == .monitorResize1280)
         } else if let index = arguments.firstIndex(of: "--loopback-spice-auth-probe") {
             guard index + 1 < arguments.count else { Darwin.exit(2) }
             runLoopbackSpiceAuthProbe(file: URL(fileURLWithPath: arguments[index + 1]))
