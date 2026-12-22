@@ -4,6 +4,114 @@ import XCTest
 
 @MainActor
 final class SessionControllerTests: XCTestCase {
+    func testMCPProjectionUsesOpaqueIDAndNeverIncludesExistingPresentationData() throws {
+        let engine = MockEngine()
+        let controller = SessionController(engine: engine, sessionID: "private-session-display-token")
+        controller.open(try VVParser().parse(data: Data(Self.minimalVV().utf8)))
+        let connecting = controller.mcpObservation
+        XCTAssertEqual(connecting.phase, .connecting)
+        XCTAssertNotEqual(connecting.id.uuidString, controller.sessionID)
+        engine.delegate?.engineDidConnect()
+        XCTAssertEqual(controller.mcpObservation.firstFrame, .waiting)
+        engine.delegate?.engineDidFail(.unknown(code: "private-session-engine-detail"))
+        let failed = controller.mcpObservation
+        XCTAssertEqual(failed.id, connecting.id)
+        XCTAssertEqual(failed.failure, .other)
+        let payload = String(decoding: try JSONEncoder().encode(failed), as: UTF8.self)
+        XCTAssertFalse(payload.contains("private-session"))
+        XCTAssertFalse(payload.contains("host"))
+        XCTAssertFalse(payload.contains("ticket"))
+    }
+
+    func testMCPResendIsSingleExistingTargetAndGenerationChangesOnOpen() throws {
+        let engine = MockEngine()
+        let controller = SessionController(engine: engine, resolutionDebounce: .zero, resolutionRetryDelay: .zero)
+        let profile = try VVParser().parse(data: Data(Self.minimalVV().utf8))
+        controller.open(profile)
+        let initial = controller.mcpObservation.id
+        engine.delegate?.engineDidConnect()
+        XCTAssertEqual(controller.mcpRetryResolution().code, .agentUnavailable)
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1024, height: 768))
+        controller.updateViewportSize(.init(width: 1600, height: 900))
+        engine.delegate?.engineDidUpdateAgent(.init(isConnected: true, supportsMonitorsConfig: true))
+        XCTAssertEqual(engine.requestedResolutions.count, 1)
+        let result = controller.mcpRetryResolution()
+        XCTAssertEqual(result.code, .submitted)
+        XCTAssertEqual(result.requested?.width, 1600)
+        XCTAssertEqual(result.reported?.width, 1024)
+        XCTAssertEqual(controller.mcpRetryResolution().code, .retryInProgress)
+        XCTAssertEqual(engine.requestedResolutions.count, 2)
+        controller.open(profile)
+        XCTAssertNotEqual(controller.mcpObservation.id, initial)
+        XCTAssertEqual(controller.mcpRetryResolution().code, .staleTarget)
+    }
+
+    func testMCPDoesNotOverlapAnAutomaticResolutionRetry() throws {
+        let engine = MockEngine()
+        let controller = SessionController(engine: engine, resolutionDebounce: .zero, resolutionRetryDelay: .seconds(20))
+        controller.open(try VVParser().parse(data: Data(Self.minimalVV().utf8)))
+        defer { controller.cancel() }
+        engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1024, height: 768))
+        engine.delegate?.engineDidUpdateAgent(.init(isConnected: true, supportsMonitorsConfig: true))
+        controller.updateViewportSize(.init(width: 1600, height: 900))
+        XCTAssertEqual(controller.mcpRetryResolution().code, .retryInProgress)
+        XCTAssertEqual(engine.requestedResolutions.count, 1)
+    }
+
+    func testMCPSetResolutionRevalidatesWindowAndDoesNotChangeOtherController() throws {
+        let engine = MockEngine(), otherEngine = MockEngine()
+        let c = SessionController(engine: engine, resolutionDebounce: .zero, resolutionRetryDelay: .zero)
+        let other = SessionController(engine: otherEngine)
+        let profile = try VVParser().parse(data: Data(Self.minimalVV().utf8))
+        c.open(profile)
+        other.open(profile)
+        engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1024, height: 768))
+        engine.delegate?.engineDidUpdateAgent(.init(isConnected: true, supportsMonitorsConfig: true))
+        c.updateViewportSize(.init(width: 1280, height: 800))
+        let originalTarget = try XCTUnwrap(c.mcpTarget(for: .matchWindow))
+        c.updateViewportSize(.init(width: 1440, height: 900))
+        XCTAssertEqual(c.mcpSetResolution(.matchWindow, expected: originalTarget).code, .staleTarget)
+        let fixed = GuestResolutionPreference.preset(.init(width: 1920, height: 1080))
+        let result = c.mcpSetResolution(fixed, expected: .init(width: 1920, height: 1080))
+        XCTAssertEqual(result.code, .submitted)
+        XCTAssertEqual(result.reported?.width, 1024)
+        XCTAssertEqual(c.resolutionPreference, fixed)
+        XCTAssertEqual(other.resolutionPreference, .matchWindow)
+        XCTAssertTrue(otherEngine.requestedResolutions.isEmpty)
+    }
+
+    func testResolutionReceiptDoesNotIndicateApplicationAndRejectsStaleAttempts() throws {
+        let engine = MockEngine(), c = SessionController(engine: engine, resolutionDebounce: .zero,
+                                                         resolutionRetryDelay: .zero)
+        c.open(try VVParser().parse(data: Data(Self.minimalVV().utf8)))
+        engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1024, height: 768))
+        engine.delegate?.engineDidUpdateAgent(.init(isConnected: true, supportsMonitorsConfig: true))
+        c.updateViewportSize(.init(width: 1280, height: 800))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .requested)
+        engine.resolutionReceipts[0](.init(outcome: .waitingDisplay))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .waitingDisplay)
+        engine.resolutionReceipts[0](.init(outcome: .queued, channelID: 0, monitorID: 0,
+                                           agentConnected: true, monitorsCapable: true))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .queued)
+        XCTAssertEqual(c.displaySize, .init(width: 1024, height: 768))
+        c.updateViewportSize(.init(width: 1920, height: 1080))
+        engine.resolutionReceipts[0](.init(outcome: .rejected, rejection: .missingMainChannel))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .requested)
+        engine.resolutionReceipts[1](.init(outcome: .rejected, rejection: .agentDisconnected))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .rejected)
+        XCTAssertEqual(c.resolutionDelivery?.receipt?.rejection, .agentDisconnected)
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 1920, height: 1080))
+        XCTAssertEqual(c.resolutionDelivery?.stage, .guestReportedTarget)
+        XCTAssertEqual(c.resolutionDelivery?.receipt?.rejection, .agentDisconnected)
+        c.cancel()
+        XCTAssertNil(c.resolutionDelivery)
+        engine.resolutionReceipts[1](.init(outcome: .queued))
+        XCTAssertNil(c.resolutionDelivery)
+    }
+
     func testEngineFailureDiscardsArbitraryAssociatedPayload() throws {
         let engine = MockEngine()
         let controller = SessionController(engine: engine)
@@ -811,6 +919,7 @@ private final class MockEngine: SpiceEngineing {
     var didReleaseKeys = false
     var attachedRenderer: AnyObject?
     var detachedRenderer: AnyObject?
+    var resolutionReceipts: [@MainActor @Sendable (SpiceResolutionReceipt) -> Void] = []
     var requestedResolutions: [CGSize] = []
     var clearPendingResolutionCount = 0
     func clearPendingResolution() { clearPendingResolutionCount += 1 }
@@ -841,6 +950,11 @@ private final class MockEngine: SpiceEngineing {
             attachedRenderer = nil
         }
     }
+    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void) {
+        requestResolution(size)
+        resolutionReceipts.append(receipt)
+    }
+
     func requestResolution(_ size: CGSize) {
         requestedResolutions.append(size)
     }

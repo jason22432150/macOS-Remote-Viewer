@@ -47,6 +47,23 @@ final class IntegrationProbeLaunchTests: XCTestCase {
         }
     }
 
+    func testEachSpiceAgentScenarioAcceptedByTheDispatchTypeRequiresOptIn() {
+        let scenarios: [(String, IntegrationProbeLaunch.SpiceAgentScenario)] = [
+            ("full", .full), ("limited", .limited),
+            ("monitor-full", .monitorFull), ("monitor-limited", .monitorLimited),
+            ("monitor-resize-full", .monitorResize),
+            ("monitor-resize-1280-full", .monitorResize1280),
+            ("monitor-stress-full", .monitorStress),
+        ]
+        for (operand, expected) in scenarios {
+            let args = ["app", "--loopback-spice-agent-probe", "fixture.vv", operand]
+            XCTAssertEqual(IntegrationProbeLaunch.SpiceAgentScenario(rawValue: operand), expected)
+            XCTAssertEqual(IntegrationProbeLaunch.evaluate(arguments: args, environment: enabled), .allowed)
+            XCTAssertEqual(IntegrationProbeLaunch.evaluate(arguments: args, environment: [:]), .denied)
+        }
+        XCTAssertNil(IntegrationProbeLaunch.SpiceAgentScenario(rawValue: "invalid"))
+    }
+
     func testInvalidAgentModeAndFlagLikeOperandRejected() {
         XCTAssertEqual(IntegrationProbeLaunch.evaluate(arguments: ["app", "--loopback-spice-agent-probe", "a.vv", "invalid"], environment: enabled), .denied)
         XCTAssertEqual(IntegrationProbeLaunch.evaluate(arguments: ["app", "--loopback-tls-probe", "--unknown"], environment: enabled), .denied)

@@ -7,6 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BC7C22D15066E15B00C72009 /* MCPSetupGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */; };
+		BC7C22D15066E15B00C72008 /* MCPSetupGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */; };
+		BC7C22D15066E15B00C72006 /* MCPActionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */; };
+		BC7C22D15066E15B00C72005 /* MCPActionSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71005 /* MCPActionSocket.swift */; };
+		BC7C22D15066E15B00C72004 /* MCPActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71004 /* MCPActions.swift */; };
+		BC7C22D15066E15B00C72002 /* MCPStdio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71002 /* MCPStdio.swift */; };
+		BC7C22D15066E15B00C72001 /* MCPDiagnosticsSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71001 /* MCPDiagnosticsSocket.swift */; };
+		BC7C22D15066E15B00C72000 /* MCPDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7C22D15066E15B00C71000 /* MCPDiagnostics.swift */; };
 		B00000000000D27586F53609 /* MacRemoteViewerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000F1F138DE9708 /* MacRemoteViewerApp.swift */; };
 		B000000000003F807EA82E17 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000038BF4126487E /* AppModel.swift */; };
 		B00000000000DAD7ABF1F71C /* QXLManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000F19D27536211 /* QXLManagement.swift */; };
@@ -53,6 +61,14 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MCPSetupGuideView.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPSetupGuide.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MCPActionCoordinator.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71005 /* MCPActionSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPActionSocket.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71004 /* MCPActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPActions.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71002 /* MCPStdio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPStdio.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71001 /* MCPDiagnosticsSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPDiagnosticsSocket.swift"; sourceTree = "<group>"; };
+		BC7C22D15066E15B00C71000 /* MCPDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Diagnostics/MCPDiagnostics.swift"; sourceTree = "<group>"; };
 		B00000000000F1F138DE9708 /* MacRemoteViewerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MacRemoteViewerApp.swift"; sourceTree = "<group>"; };
 		B0000000000038BF4126487E /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppModel.swift"; sourceTree = "<group>"; };
 		B00000000000F19D27536211 /* QXLManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Connection/QXLManagement.swift"; sourceTree = "<group>"; };
@@ -132,6 +148,14 @@
 				B00000000000F19D27536211 /* QXLManagement.swift */,
 				B0000000000090F1C238ACB7 /* QXLInstall.swift */,
 				B000000000002E0DDC4C0205 /* QXLInstallSheet.swift */,
+				BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */,
+				BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */,
+				BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */,
+				BC7C22D15066E15B00C71005 /* MCPActionSocket.swift */,
+				BC7C22D15066E15B00C71004 /* MCPActions.swift */,
+				BC7C22D15066E15B00C71002 /* MCPStdio.swift */,
+				BC7C22D15066E15B00C71001 /* MCPDiagnosticsSocket.swift */,
+				BC7C22D15066E15B00C71000 /* MCPDiagnostics.swift */,
 				B000000000005C73E136ACA2 /* ContentView.swift */,
 				B000000000005CC2858653F5 /* RemoteSessionView.swift */,
 				B00000000000967EA644DA22 /* SettingsView.swift */,
@@ -269,6 +293,14 @@
 				B00000000000DAD7ABF1F71C /* QXLManagement.swift in Sources */,
 				B000000000002D5730F8B208 /* QXLInstall.swift in Sources */,
 				B000000000001FFAA1709F98 /* QXLInstallSheet.swift in Sources */,
+				BC7C22D15066E15B00C72009 /* MCPSetupGuideView.swift in Sources */,
+				BC7C22D15066E15B00C72008 /* MCPSetupGuide.swift in Sources */,
+				BC7C22D15066E15B00C72006 /* MCPActionCoordinator.swift in Sources */,
+				BC7C22D15066E15B00C72005 /* MCPActionSocket.swift in Sources */,
+				BC7C22D15066E15B00C72004 /* MCPActions.swift in Sources */,
+				BC7C22D15066E15B00C72002 /* MCPStdio.swift in Sources */,
+				BC7C22D15066E15B00C72001 /* MCPDiagnosticsSocket.swift in Sources */,
+				BC7C22D15066E15B00C72000 /* MCPDiagnostics.swift in Sources */,
 				B00000000000BE34AF3DB545 /* ContentView.swift in Sources */,
 				B00000000000D5AE090D5720 /* RemoteSessionView.swift in Sources */,
 				B000000000009C2813DE458B /* SettingsView.swift in Sources */,

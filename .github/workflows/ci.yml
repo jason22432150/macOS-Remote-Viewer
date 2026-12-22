@@ -22,6 +22,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  linux-qxl-helper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test Linux QXL preferred-mode helper
+        run: python3 -B -m unittest discover -s GuestTools -p 'test_*.py' -v
+
   personal-build:
     # Opt-in only: do not duplicate all packaging work on every routine push.
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.personal_build) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[personal-build]')) }}
@@ -282,6 +290,15 @@ jobs:
 
       - name: Package verified Release app
         run: python3 BuildSupport/package-portable.py --app "$RUNNER_TEMP/mrv-release/Build/Products/Release/Mac Remote Viewer.app"
+      - name: Exercise packaged MCP stdio and Settings guide
+        run: python3 BuildSupport/test-mcp-entrypoint.py --appkit-confirmation --guide-preview "$RUNNER_TEMP/mrv-mcp-guide" --binary "dist/work/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer"
+      - name: Upload synthetic MCP Settings screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacRemoteViewer-mcp-setup-preview
+          path: ${{ runner.temp }}/mrv-mcp-guide/
+          if-no-files-found: error
+          retention-days: 14
       - name: Validate CycloneDX schema and signed bundle inventory
         run: |
           python3 -m venv "$RUNNER_TEMP/sbom-venv"

@@ -31,6 +31,10 @@ def compile_fixture(destination, stress=False):
 
 def test_case(app, root, fixture, name, server_ticket, success, display=False, partial=False,
               agent=None, require_credential_wipe=False):
+    resize_case = agent in ("monitor-resize-full", "monitor-resize-1280-full")
+    resize_1280 = agent == "monitor-resize-1280-full"
+    target_w, target_h = (1280, 800) if resize_1280 else (1024, 768)
+    target_size = f"{target_w}x{target_h}"
     with socket.socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
         port = reserved.getsockname()[1]
@@ -144,18 +148,20 @@ def test_case(app, root, fixture, name, server_ticket, success, display=False, p
                     raise AssertionError(f"{name}: unexpected agent lifecycle {actual}")
                 print("\n".join(actual))
                 if agent.startswith("monitor-"):
-                    expected_monitor = ["MRV_AGENT_MONITOR_TARGET 1024x768"]
-                    if capability and agent != "monitor-resize-full":
+                    expected_monitor = [f"MRV_AGENT_MONITOR_TARGET {target_size}"]
+                    if resize_1280:
+                        expected_monitor.extend(["MRV_AGENT_MONITOR_SUBMISSION_QUEUED", "MRV_AGENT_MONITOR_REPORT_APPLIED"])
+                    if capability and not resize_case:
                         expected_monitor.append("MRV_AGENT_MONITOR_UNAPPLIED_OK")
                     expected_monitor.append("MRV_AGENT_MONITOR_OFFLINE_OK")
                     actual_monitor = [line for line in lines if line.startswith("MRV_AGENT_MONITOR_")]
                     if actual_monitor != expected_monitor:
                         raise AssertionError(f"{name}: incorrect monitor request lifecycle: {actual_monitor}")
                     print("\n".join(actual_monitor))
-                    if agent == "monitor-resize-full":
+                    if resize_case:
                         resize_markers = [line for line in lines if line.startswith("MRV_AGENT_RESIZE_")]
                         if resize_markers != ["MRV_AGENT_RESIZE_INITIAL_OK 640x480",
-                                              "MRV_AGENT_RESIZE_APPLIED_OK 1024x768 pixels=cyan,magenta mapping=ok"]:
+                                              f"MRV_AGENT_RESIZE_APPLIED_OK {target_size} pixels=cyan,magenta mapping=ok"]:
                             raise AssertionError(f"{name}: incomplete actual surface resize: {resize_markers}")
                         print("\n".join(resize_markers))
             elif partial:
@@ -282,7 +288,8 @@ def test_case(app, root, fixture, name, server_ticket, success, display=False, p
                 if len(summaries) != 1 or summaries[0] is None:
                     raise AssertionError(f"{name}: missing actual monitor wire counts")
                 requests, targets = map(int, summaries[0].groups())
-                target_lines = lines.count("AGENT_MONITOR_REQUEST width=1024 height=768")
+                target_marker = f"AGENT_MONITOR_REQUEST width={target_w} height={target_h}"
+                target_lines = lines.count(target_marker)
                 if capability:
                     if not 1 <= targets <= requests or target_lines < targets:
                         raise AssertionError(f"{name}: no matching monitor configuration on wire")
@@ -295,8 +302,14 @@ def test_case(app, root, fixture, name, server_ticket, success, display=False, p
                 submitted, consumed, released = map(int, counts[0].groups())
                 if not 0 < consumed <= submitted or not 0 <= released <= consumed:
                     raise AssertionError(f"{name}: invalid draw lifecycle")
-                if agent == "monitor-resize-full" and lines.count("AGENT_PRIMARY_RESIZED 1024x768") != 1:
-                    raise AssertionError(f"{name}: missing server primary surface resize")
+                if resize_case:
+                    primary_marker = f"AGENT_PRIMARY_RESIZED {target_size}"
+                    if lines.count(primary_marker) != 1:
+                        raise AssertionError(f"{name}: missing server primary surface resize")
+                    # The client-side phase marker checks that the attempt count
+                    # stays fixed after it observes the matching display. A wire
+                    # request already in flight before the report may arrive
+                    # after the server's local primary-surface marker.
                 print(f"METRIC {name} wire-requests={requests} matching-targets={targets}")
         if success and initialized != ["MAIN_INITIALIZED tls=1"] * (1 if agent is not None else 2 if display else 3):
             raise AssertionError(f"{name}: unexpected TLS main-channel initializations: {initialized}")
@@ -1337,6 +1350,7 @@ def main():
         test_case(args.app.resolve(), root, fixture, "agent-monitor-full", tls.TICKET, True, agent="monitor-full")
         test_case(args.app.resolve(), root, fixture, "agent-monitor-limited", tls.TICKET, True, agent="monitor-limited")
         test_case(args.app.resolve(), root, fixture, "agent-monitor-resize-full", tls.TICKET, True, agent="monitor-resize-full")
+        test_case(args.app.resolve(), root, fixture, "agent-monitor-resize-1280-full", tls.TICKET, True, agent="monitor-resize-1280-full")
         test_case(args.app.resolve(), root, fixture, "agent-clipboard-full", tls.TICKET, True, agent="clipboard-full")
         test_case(args.app.resolve(), root, fixture, "agent-clipboard-invalid-full", tls.TICKET, True, agent="clipboard-invalid-full")
         test_case(args.app.resolve(), root, fixture, "agent-clipboard-bulk-full", tls.TICKET, True, agent="clipboard-bulk-full")

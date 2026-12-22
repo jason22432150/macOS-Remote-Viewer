@@ -9,7 +9,13 @@
 ## 下載與目前狀態
 
 - [v0.1.0-alpha.2](https://github.com/jason22432150/macOS-Remote-Viewer/releases/tag/v0.1.0-alpha.2) 是目前的 Apple Silicon ARM64 預發布安裝版，未經 Apple 公證。DMG 的最低 macOS 版本取決於該次建置及內嵌程式庫；Swift Core 的 macOS 14 基準不代表這份 DMG 支援 macOS 14。
-- [畫面尺寸問題 #1](https://github.com/jason22432150/macOS-Remote-Viewer/issues/1) 的修正仍在分支 `fix/issue-1-display-geometry`（`f3d54ea`，[CI #201](https://github.com/jason22432150/macOS-Remote-Viewer/actions/runs/48077473896)），**不包含在 Alpha 2**。真實 PVE 中「Guest 重開後卡在 64×64」和「先前 58 像素的高度差」仍需分開驗證。測試方式見 [PVE / macOS 實機回歸驗證](docs/runtime-validation.md)。
+- [畫面尺寸問題 #1](https://github.com/jason22432150/macOS-Remote-Viewer/issues/1) 的修正已經由 [PR #2](https://github.com/jason22432150/macOS-Remote-Viewer/pull/2) 合併至 `main`，**不包含在 Alpha 2**。真實 PVE 中「Guest 重開後卡在 64×64」和「先前 58 像素的高度差」仍需分開驗證。測試方式見 [PVE / macOS 實機回歸驗證](docs/runtime-validation.md)。
+
+## 本機 MCP（測試版，預設停用）
+
+可用 AI 讀取連線、解析度、Agent 與近期事件。另有只對本次 App 執行有效的「允許 MCP 操作」開關；較高風險操作必須在 App 逐次確認。此功能不在舊 Alpha 2 安裝包內。
+
+**[MCP 安裝與使用指南](docs/mcp-installation.md)**：從 CI 下載驗證，設定 Codex／Claude／Cursor，並逐步測試和停用。
 
 ## 開發環境需求
 
@@ -110,6 +116,7 @@ bash BuildSupport/build-personal.sh
 - 剪貼簿由 CocoaSpice／spice-vdagent 自動雙向同步；Guest 需安裝 spice-vdagent。
 - Mac Command 對應遠端 Super／Windows 鍵，而非 Ctrl。Linux 終端機通常使用 `Control + Shift + V` 貼上、`Control + Shift + C` 複製；一般 GUI 可使用 `Control + V`／`Control + C`。Command 組合鍵的非修飾鍵採單次按下／放開，避免 macOS 選單攔截 KeyUp 後遠端卡鍵；普通按鍵及 Ctrl 組合仍保留按住行為。
 - 出現「遠端未套用解析度」時，點工具列的扳手「遠端顯示修復」查看要求尺寸和 Guest 實際回報。[Windows／Kali 一鍵修復與備援安裝](docs/display-repair.md)
+- 調整 Guest 解析度取決於遠端桌面及顯示驅動。Kali／Xfce（QXL、X11）若已列出新首選尺寸卻未套用，可在 Guest 終端機執行 `xrandr --output Virtual-1 --preferred`（先確認輸出名稱）。[Linux 排查與自願啟用的跟隨工具](docs/linux-qxl-resize.md)；工具不支援 Windows。
 
 ## 已知限制
 

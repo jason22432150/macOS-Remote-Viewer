@@ -134,27 +134,28 @@ static gboolean rotate_test_ticket(gpointer data) {
 }
 
 /* Fixed test-only CPU framebuffer. Never expose guest or host desktop memory. */
-enum { WIDTH = 640, HEIGHT = 480, RESIZE_W = 1024, RESIZE_H = 768, DRAW_SLOTS = 16, PATCH_W = 160, PATCH_H = 120 };
+enum { WIDTH = 640, HEIGHT = 480, RESIZE_W = 1024, RESIZE_H = 768, RESIZE_MAX_W = 1280, RESIZE_MAX_H = 800, DRAW_SLOTS = 16, PATCH_W = 160, PATCH_H = 120 };
 #ifdef MRV_4K_STRESS_FIXTURE
 enum { STRESS_W = 3840, STRESS_H = 2160, STRESS_TRANSITIONS = 4 };
 static gboolean agent_stress, stress_pending;
 static unsigned stress_stage;
 #endif
 static unsigned surface_width = WIDTH, surface_height = HEIGHT;
+static unsigned resize_width = RESIZE_W, resize_height = RESIZE_H;
 static gboolean resize_applied;
 static struct {
 #ifdef MRV_4K_STRESS_FIXTURE
     uint32_t pixels[STRESS_W * STRESS_H];
 #else
-    uint32_t pixels[RESIZE_W * RESIZE_H];
+    uint32_t pixels[RESIZE_MAX_W * RESIZE_MAX_H];
 #endif
     QXLDrawable draws[DRAW_SLOTS];
     QXLImage images[DRAW_SLOTS];
     uint32_t red[WIDTH * HEIGHT];
     uint32_t green[WIDTH * HEIGHT];
     uint32_t blue[WIDTH * HEIGHT];
-    uint32_t resized_a[RESIZE_W * RESIZE_H];
-    uint32_t resized_b[RESIZE_W * RESIZE_H];
+    uint32_t resized_a[RESIZE_MAX_W * RESIZE_MAX_H];
+    uint32_t resized_b[RESIZE_MAX_W * RESIZE_MAX_H];
 #ifdef MRV_4K_STRESS_FIXTURE
     // Keep the large memslot out of the standard fixture binary entirely.
     uint32_t stress_a[STRESS_W * STRESS_H];
@@ -479,7 +480,7 @@ static int agent_write(SpiceCharDeviceInstance *sin, const uint8_t *buf, int len
                     uint32_t width = GUINT32_FROM_LE(monitor.width);
                     uint32_t height = GUINT32_FROM_LE(monitor.height);
                     printf("AGENT_MONITOR_REQUEST width=%u height=%u\n", width, height);
-                    if (count == 1 && width == 1024 && height == 768) ++agent_monitor_targets;
+                    if (count == 1 && width == resize_width && height == resize_height) ++agent_monitor_targets;
 #ifdef MRV_4K_STRESS_FIXTURE
                     if (agent_stress && count == 1 && stress_stage < STRESS_TRANSITIONS) {
                         unsigned target_w = stress_stage % 2 ? WIDTH : STRESS_W;
@@ -749,11 +750,11 @@ static gboolean agent_tick(gpointer data) {
         spice_qxl_destroy_primary_surface(&qxl, 0);
         // pixels is a macro for framebuffer.pixels; use the same alias in sizeof.
         memset(pixels, 0, sizeof(pixels));
-        surface_width = RESIZE_W;
-        surface_height = RESIZE_H;
+        surface_width = resize_width;
+        surface_height = resize_height;
         resize_applied = TRUE;
         create_primary(surface_width, surface_height);
-        puts("AGENT_PRIMARY_RESIZED 1024x768");
+        printf("AGENT_PRIMARY_RESIZED %ux%u\n", surface_width, surface_height);
         fflush(stdout);
     } else if (agent_delivered_at && g_get_monotonic_time() - agent_delivered_at >= (agent_clipboard_bulk ? 35000000 : agent_late ? 45000000 : agent_isolation ? 16000000 : agent_clipboard ? 12000000 : agent_resize ? 10000000 : agent_monitor ? 6000000 : 3000000)) {
         // Real server-side hot removal, not a fabricated client callback.
@@ -799,7 +800,12 @@ int main(int argc, char **argv) {
     agent_clipboard_invalid = argc == 7 && strcmp(argv[6], "agent-clipboard-invalid-full") == 0;
     agent_clipboard_bulk = argc == 7 && strcmp(argv[6], "agent-clipboard-bulk-full") == 0;
     agent_clipboard = agent_isolation || agent_clipboard_invalid || agent_clipboard_bulk || (argc == 7 && strcmp(argv[6], "agent-clipboard-full") == 0);
-    agent_resize = argc == 7 && strcmp(argv[6], "agent-monitor-resize-full") == 0;
+    gboolean resize_1280 = argc == 7 && strcmp(argv[6], "agent-monitor-resize-1280-full") == 0;
+    agent_resize = resize_1280 || (argc == 7 && strcmp(argv[6], "agent-monitor-resize-full") == 0);
+    if (resize_1280) {
+        resize_width = RESIZE_MAX_W;
+        resize_height = RESIZE_MAX_H;
+    }
 #ifdef MRV_4K_STRESS_FIXTURE
     agent_stress = argc == 7 && strcmp(argv[6], "agent-monitor-stress-full") == 0;
     // This binary must never be used for ordinary multi-session tests.
@@ -818,7 +824,7 @@ int main(int argc, char **argv) {
         agent_resize || (argc == 7 && (strcmp(argv[6], "agent-monitor-full") == 0 ||
                                   strcmp(argv[6], "agent-monitor-limited") == 0));
     if (agent_resize) {
-        for (size_t i = 0; i < RESIZE_W * RESIZE_H; ++i) {
+        for (size_t i = 0; i < (size_t)resize_width * resize_height; ++i) {
             framebuffer.resized_a[i] = 0x0000ffff;
             framebuffer.resized_b[i] = 0x00ff00ff;
         }

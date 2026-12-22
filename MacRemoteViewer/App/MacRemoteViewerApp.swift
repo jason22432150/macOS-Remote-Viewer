@@ -6,6 +6,18 @@ import Darwin
 import CocoaSpiceRenderer
 
 @main
+enum MacRemoteViewerEntrypoint {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.contains("--mcp") {
+            guard arguments.elementsEqual(["--mcp"]) else { Darwin.exit(64) }
+            MCPDiagnosticsCommand.run(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            return
+        }
+        MacRemoteViewerApp.main()
+    }
+}
+
 struct MacRemoteViewerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -198,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 安裝後立刻登錄文件類型，否則 Finder「打開方式」可能看不到這個 App。
         let arguments = ProcessInfo.processInfo.arguments
         if !isIntegrationProbe {
+            model.activateMCPSettings()
             LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
             launchFinished = true
             if documentDeadline != nil { presentMainWindowWhenReady() }
@@ -210,6 +223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runStartupSmokeTest()
         } else if arguments.contains("--display-repair-probe") {
             runDisplayRepairProbe()
+        } else if arguments.contains("--mcp-confirmation-probe") {
+            runMCPConfirmationProbe()
+        } else if arguments.contains("--mcp-setup-guide-probe") {
+            runMCPSetupGuideProbe()
         } else if arguments.contains("--scanout-runtime-probe") || arguments.contains("--scanout-drawable-probe") {
             runScanoutRuntimeProbe(presentDrawable: arguments.contains("--scanout-drawable-probe"))
         } else if let index = arguments.firstIndex(of: "--loopback-tls-probe") {
@@ -241,15 +258,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runLoopbackSpiceClipboardProbe(file: URL(fileURLWithPath: arguments[index + 1]))
         } else if let index = arguments.firstIndex(of: "--loopback-spice-agent-probe") {
             guard arguments.count == index + 3,
-                  ["full", "limited", "monitor-full", "monitor-limited", "monitor-resize-full", "monitor-stress-full"].contains(arguments[index + 2]) else { Darwin.exit(2) }
-            if arguments[index + 2] == "monitor-stress-full" {
+                  let scenario = IntegrationProbeLaunch.SpiceAgentScenario(rawValue: arguments[index + 2])
+            else { Darwin.exit(2) }
+            if scenario == .monitorStress {
                 runLoopbackResizeStressProbe(file: URL(fileURLWithPath: arguments[index + 1]))
                 return
             }
             runLoopbackSpiceAgentProbe(file: URL(fileURLWithPath: arguments[index + 1]),
-                                       full: arguments[index + 2].hasSuffix("full"),
-                                       monitor: arguments[index + 2].hasPrefix("monitor-"),
-                                       resize: arguments[index + 2] == "monitor-resize-full")
+                                       full: scenario.rawValue.hasSuffix("full"),
+                                       monitor: scenario.rawValue.hasPrefix("monitor-"),
+                                       resize: scenario == .monitorResize || scenario == .monitorResize1280,
+                                       differential: scenario == .monitorResize1280)
         } else if let index = arguments.firstIndex(of: "--loopback-spice-auth-probe") {
             guard index + 1 < arguments.count else { Darwin.exit(2) }
             runLoopbackSpiceAuthProbe(file: URL(fileURLWithPath: arguments[index + 1]))
@@ -1805,7 +1824,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runLoopbackSpiceAgentProbe(file: URL, full: Bool, monitor: Bool, resize: Bool) {
+    private func runLoopbackSpiceAgentProbe(file: URL, full: Bool, monitor: Bool, resize: Bool,
+                                            differential: Bool) {
         Task { @MainActor in
             let controller = SessionController(engine: SpiceEngineAdapter(),
                 resolutionDebounce: .zero, resolutionRetryDelay: resize ? .seconds(3) : .seconds(1),
@@ -1844,7 +1864,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 var requested = false
                 var unapplied = false
                 let originalFrame = RemoteFrame(width: 640, height: 480)
-                let targetFrame = RemoteFrame(width: 1024, height: 768)
+                let targetFrame = differential ? RemoteFrame(width: 1280, height: 800)
+                    : RemoteFrame(width: 1024, height: 768)
+                let targetLabel = "\(targetFrame.width)x\(targetFrame.height)"
+                var sawQueue = false
+                var appliedAttempt: Int?
                 var resized = false
                 while ContinuousClock.now < deadline {
                     resizeCanvas?.attachRendererIfNeeded()
@@ -1880,14 +1904,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 controller.updateViewportSize(CGSize(width: 1024, height: 768))
                             }
                             requested = true
-                            print("MRV_AGENT_MONITOR_TARGET 1024x768")
+                            print("MRV_AGENT_MONITOR_TARGET \(targetLabel)")
+                        }
+                        if differential && requested && !sawQueue, let trace = controller.resolutionDelivery,
+                           trace.frame == targetFrame, trace.receipt?.outcome == .queued,
+                           trace.receipt?.channelID == 0, trace.receipt?.monitorID == 0,
+                           trace.receipt?.agentConnected == true, trace.receipt?.monitorsCapable == true {
+                            sawQueue = true
+                            print("MRV_AGENT_MONITOR_SUBMISSION_QUEUED")
                         }
                         if resize && requested && !resized && controller.displaySize == targetFrame &&
                             colors.contains(0x00ffff) && colors.contains(0xff00ff) &&
                             resizeCanvas?.smokeMappingMatches(targetFrame) == true && controller.hasRenderedFrame &&
-                            !controller.guestDidNotApplyResolution {
+                            !controller.guestDidNotApplyResolution,
+                            !differential || (sawQueue && controller.resolutionDelivery?.stage == .guestReportedTarget) {
                             resized = true
-                            print("MRV_AGENT_RESIZE_APPLIED_OK 1024x768 pixels=cyan,magenta mapping=ok")
+                            if differential {
+                                appliedAttempt = controller.resolutionDelivery?.attempt
+                                print("MRV_AGENT_MONITOR_REPORT_APPLIED")
+                            }
+                            print("MRV_AGENT_RESIZE_APPLIED_OK \(targetLabel) pixels=cyan,magenta mapping=ok")
                         }
                         if monitor && requested && controller.guestDidNotApplyResolution && !unapplied {
                             guard !resize, full, controller.displaySize == originalFrame else { throw SessionError.cancelled }
@@ -1899,6 +1935,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 guard requested, unapplied == (full && !resize),
                                       controller.displaySize == (resize ? targetFrame : originalFrame),
                                       (!resize || resized),
+                                      (!differential || (sawQueue && appliedAttempt != nil &&
+                                                         appliedAttempt == controller.resolutionDelivery?.attempt)),
                                       !controller.guestDidNotApplyResolution else { throw SessionError.cancelled }
                                 print("MRV_AGENT_MONITOR_OFFLINE_OK")
                             }
@@ -2203,6 +2241,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Explicit test mode only. No .vv, credentials, network connection or guest input.
+    /// This integration-only probe opens and cancels the real local sheet.
+    /// It has no App operation host, session, file, connection or guest.
+    private func runMCPConfirmationProbe() {
+        let request = MCPActionRequest(kind: .setResolution, requestID: UUID(), sessionID: UUID(),
+                                       mode: .fixed, width: 1920, height: 1080)
+        let alert = MCPActionCoordinator.makeAlert(request, tab: 2, size: .init(width: 1920, height: 1080), language: .english)
+        guard alert.buttons.count == 2, alert.buttons[0].keyEquivalent == "\r",
+              alert.buttons[1].keyEquivalent.isEmpty, alert.informativeText.contains("1920×1080"),
+              alert.informativeText.contains(String(request.sessionID.uuidString.prefix(8))) else { Darwin.exit(1) }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 280),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "MCP Synthetic Confirmation"
+        window.orderFront(nil)
+        alert.beginSheetModal(for: window) { answer in
+            guard answer == .alertFirstButtonReturn else { Darwin.exit(1) }
+            print("MRV_MCP_APPKIT_CONFIRMATION_OK")
+            fflush(nil)
+            Darwin.exit(0)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard alert.window.sheetParent === window else { Darwin.exit(1) }
+            window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+            try? await Task.sleep(for: .seconds(3))
+            Darwin.exit(1)
+        }
+    }
+
+    private func runMCPSetupGuideProbe() {
+        do {
+            guard let path = Bundle.main.executableURL?.path,
+                  MCPSetupGuideView(language: .zhHant).guide.executablePath == path else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            let directory = try MCPSetupGuidePreview.capture()
+            removePortableRegistry()
+            print("MRV_MCP_SETUP_GUIDE_PREVIEWS=\(directory.path)")
+            print("MRV_MCP_SETUP_GUIDE_OK")
+            fflush(nil)
+            Darwin.exit(0)
+        } catch {
+            removePortableRegistry()
+            print("MRV_MCP_SETUP_GUIDE_FAILED")
+            fflush(nil)
+            Darwin.exit(1)
+        }
+    }
+
     private func runStartupSmokeTest() {
         Task { @MainActor in
             do {
@@ -2290,7 +2376,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        if !isIntegrationProbe { model.mcpActions.contextWillChange() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        model.stopMCPDiagnostics()
         windowPresentationTask?.cancel()
         removePortableRegistry()
     }
