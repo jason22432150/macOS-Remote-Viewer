@@ -27,11 +27,13 @@ struct QXLTarget: Equatable, Sendable {
 enum QXLError: Error, Equatable { case invalid, unavailable, denied, configuration, unsupported, uncertain, expired }
 enum QXLResult: Equatable {
     case virtioReady, virtioActiveRunning, virtioActiveStopped, virtioActiveMissing, virtioActiveUnknown
+    case serviceReady, serviceUnsupported, serviceAdmin, serviceInconsistent, serviceInstalled
     case ready, active, wrongGuest, noQXL, media, signature, conflict, unsupportedPackage, staged, reboot, unknown
     init(exitCode: Int) {
         self = [21: .ready, 22: .active, 31: .wrongGuest, 32: .noQXL, 33: .media,
                 34: .signature, 35: .conflict, 36: .staged, 37: .reboot, 38: .unsupportedPackage, 41: .virtioReady, 42: .virtioActiveRunning,
-                43: .virtioActiveStopped, 44: .virtioActiveMissing, 45: .virtioActiveUnknown][exitCode] ?? .unknown
+                43: .virtioActiveStopped, 44: .virtioActiveMissing, 45: .virtioActiveUnknown,
+                51: .serviceReady, 52: .serviceUnsupported, 53: .serviceAdmin, 54: .serviceInconsistent, 55: .serviceInstalled][exitCode] ?? .unknown
     }
 }
 
@@ -72,8 +74,8 @@ enum QXLAdapter: Equatable, Sendable {
                 $service=@(Get-CimInstance Win32_Service -Filter "Name='VioGpuSrv'");
                 if($service.Count -eq 0){return 44};
                 if($service.Count -ne 1){return 45};
-                if($service[0].State -eq 'Running'){return 42};
-                if($service[0].State -eq 'Stopped'){return 43};return 45
+                if($service[0].State -eq 'Running' -and $service[0].StartMode -eq 'Auto'){return 42};
+                if($service[0].State -eq 'Stopped' -or $service[0].StartMode -in 'Manual','Disabled'){return 43};return 45
               } catch {return 45}
             };
             """#
@@ -154,3 +156,86 @@ struct QXLGuestCheck {
         return code
     }
 }
+
+extension QXLGuestCheck {
+    /// Fixed, independent maintenance operation. Sharing the read-only driver guard prevents
+    /// the local exporter and PVE from disagreeing about hardware or the bound SMBIOS UUID.
+    static func serviceScript(uuid: UUID?, install: Bool) -> String {
+        let driver = fixedScript(uuid:uuid,install:false,adapter:.virtio)
+            .replacingOccurrences(of:#"\bexit\b"#,with:"return",options:.regularExpression)
+        var program = "$ErrorActionPreference='Stop';try {\nfunction ReadDriver {\n" + driver + "\n};\n" + #"""
+        $state=ReadDriver; if($state -ne 44){exit $state};
+        $os=Get-CimInstance Win32_OperatingSystem;
+        if([int]$os.BuildNumber -lt 22000 -or [int]$os.BuildNumber -gt 26200 -or ![Environment]::Is64BitProcess){exit 38};
+        $cpu=@(Get-CimInstance Win32_Processor);
+        if(!$cpu.Count -or @($cpu | Where-Object { $_.Architecture -ne 9 -or $_.AddressWidth -ne 64 }).Count){exit 38};
+        $dev=@(Get-CimInstance Win32_PnPEntity | Where-Object { $_.Present -and $_.HardwareID -contains 'PCI\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01' });
+        $signed=@(Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" | Where-Object { $_.DeviceID -eq $dev[0].PNPDeviceID -and $_.IsSigned -eq $true });
+        if($dev.Count -ne 1 -or $signed.Count -ne 1 -or $signed[0].DriverVersion -ne '100.103.104.30200'){exit 38};
+        $admin=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent());
+        if(!$admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 53};
+        $product='{61CCDE52-1332-4922-8DBB-4E37FDF3FCB8}';
+        $feature='FE_viogpudo_service';$parent='FE_viogpudo_driver';
+        $pin='4f4388468a7ac5286bd1f1924ef02e7281a60a600390a7cfcfd55809efc0889f';
+        $media=@(foreach($cd in [IO.DriveInfo]::GetDrives()){
+          if($cd.DriveType -ne [IO.DriveType]::CDRom -or !$cd.IsReady){continue};
+          $path=Join-Path $cd.RootDirectory.FullName 'virtio-win-gt-x64.msi';
+          if(Test-Path -LiteralPath $path -PathType Leaf){
+            $item=Get-Item -LiteralPath $path;
+            if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 512MB -or $path -notmatch '^[A-Za-z]:\\virtio-win-gt-x64\.msi$'){exit 34};
+            $path
+          }
+        });
+        if($media.Count -ne 1){exit 33};
+        $path=$media[0];
+        $lock=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);
+        try {
+          if((Get-FileHash -InputStream $lock -Algorithm SHA256).Hash -ne $pin){exit 34};
+          $installer=New-Object -ComObject WindowsInstaller.Installer;
+          function MsiProperty($obj,$name,[object[]]$arguments) {
+            $flags=[Reflection.BindingFlags]::GetProperty;
+            $value=$obj.GetType().InvokeMember($name,$flags,$null,$obj,$arguments);
+            if($name -in 'Features','ProductsEx','PatchesEx'){
+              if($null -eq $value){throw 'missing MSI collection'};
+              $count=[int]$value.GetType().InvokeMember('Count',$flags,$null,$value,@());
+              if($count -lt 0 -or $count -gt 2048){throw 'invalid MSI collection length'};
+              for($i=0;$i -lt $count;$i++){
+                $value.GetType().InvokeMember('Item',$flags,$null,$value,@([int]$i))
+              }
+            } else { $value }
+          }
+          function Features {
+            $states=@{};
+            foreach($id in (MsiProperty $installer 'Features' @($product))){
+              if($states.ContainsKey($id)){throw 'duplicate feature'};
+              $s=[int](MsiProperty $installer 'FeatureState' @($product,[string]$id));
+              if($s -notin 1,2,3,4){throw 'unknown feature state'};$states[$id]=$s
+            };
+            return $states
+          };
+          $installed=@(MsiProperty $installer 'ProductsEx' @($product,'S-1-1-0',7));
+          if($installed.Count -ne 1 -or (MsiProperty $installed[0] 'Context' @()) -ne 4 -or (MsiProperty $installed[0] 'State' @()) -ne 5){exit 52};
+          $record=$installed[0];
+          if((MsiProperty $record 'InstallProperty' @('VersionString')) -cne '0.1.302' -or (MsiProperty $record 'InstallProperty' @('Transforms'))){exit 52};
+          if(@(MsiProperty $installer 'PatchesEx' @($product,'',4,15)).Count -ne 0){exit 52};
+          $package='{8D9321CF-DF3E-46A5-BEFC-FEBA73A477AC}';
+          if((MsiProperty $record 'InstallProperty' @('PackageCode')) -ne $package){exit 52};
+          $before=Features;
+          if($before[$parent] -ne 3 -or $before[$feature] -ne 2){exit 54};
+        """#
+        if install {
+            program += #"""
+
+              $exe=Join-Path ([Environment]::SystemDirectory) 'msiexec.exe';
+              $process=Start-Process -FilePath $exe -ArgumentList @('/i',$path,'ADDLOCAL=FE_viogpudo_service','/qn','/norestart','REBOOT=ReallySuppress') -Wait -PassThru;
+              if($process.ExitCode -eq 3010){exit 37};if($process.ExitCode -ne 0){exit 39};
+              $after=Features;
+              if($after.Count -ne $before.Count -or $after[$feature] -ne 3){exit 54};
+              foreach($id in $before.Keys){if($id -cne $feature -and (!$after.ContainsKey($id) -or $after[$id] -ne $before[$id])){exit 54}};
+              if((ReadDriver) -ne 42){exit 54};exit 55;
+            """#
+        } else { program += "\nexit 51;" }
+        return program + "\n}finally{$lock.Dispose()}\n}catch{exit 39}"
+    }
+}
+

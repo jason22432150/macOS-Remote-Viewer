@@ -20,8 +20,10 @@ actor QXLManagement {
         let display: String
         let platform: DisplayRepairPlatform
     }
+    private enum Action { case driver, service }
+    private var attemptedService = false
     private var boundHardware: Hardware?
-    private var permit: (id: UUID, subject: Hardware, until: ContinuousClock.Instant)?
+    private var permit: (id: UUID, subject: Hardware, action: Action, until: ContinuousClock.Instant)?
     private var linuxPermit: (id: UUID, subject: Hardware, desktop: String, uid: Int, until: ContinuousClock.Instant)?
     private var busy = false
     private var attemptedInstall = false
@@ -125,19 +127,38 @@ actor QXLManagement {
         let hardware = try await identity()
         guard hardware.uuid == expected, hardware.platform == .windows,
               boundHardware == nil || boundHardware == hardware else { throw QXLError.configuration }
-        let state = try await check(vm:expected,install:false,adapter:hardware.adapter)
+        var state = try await check(vm:expected,install:false,adapter:hardware.adapter)
         let id = UUID()
-        if state == hardware.adapter.ready && !attemptedInstall { permit = (id,hardware,.now + .seconds(90)) }
+        if state == hardware.adapter.ready && !attemptedInstall { permit = (id,hardware,.driver,.now + .seconds(90)) }
+        if state == .virtioActiveMissing, hardware.adapter == .virtio, hardware == boundHardware {
+            state = try await check(vm:expected,install:false,adapter:.virtio,action:.service)
+            if state == .serviceReady && !attemptedService { permit = (id,hardware,.service,.now + .seconds(90)) }
+        }
         return QXLPreflight(state:state,permit:permit?.id)
     }
 
     func confirm(_ id: UUID, stillActive: @escaping @Sendable () async -> Bool = { true }) async throws -> QXLResult {
-        guard !busy, !attemptedInstall, let grant = permit, grant.id == id, grant.until >= .now else { throw QXLError.expired }
+        guard !busy, let grant = permit, grant.id == id, grant.until >= .now else { throw QXLError.expired }
         busy = true; permit = nil; defer { busy = false }
         let hardware = try await identity()
         guard hardware == grant.subject else { throw QXLError.configuration }
         try Task.checkCancellation()
         guard await stillActive() else { throw QXLError.expired }
+        if grant.action == .service {
+            guard !attemptedService, hardware == boundHardware, hardware.adapter == .virtio,
+                  try await check(vm:hardware.uuid,install:false,adapter:.virtio,action:.service) == .serviceReady,
+                  try await identity() == hardware else { throw QXLError.expired }
+            try Task.checkCancellation()
+            guard await stillActive(), hardware == boundHardware, grant.until >= .now else { throw QXLError.expired }
+            attemptedService = true
+            do {
+                let result = try await check(vm:hardware.uuid,install:true,adapter:.virtio,action:.service)
+                guard result == .serviceInstalled else { return result }
+                guard try await identity() == hardware, try await check(vm:hardware.uuid,install:false,adapter:.virtio) == .virtioActiveRunning else { throw QXLError.uncertain }
+                return result
+            } catch { throw QXLError.uncertain }
+        }
+        guard !attemptedInstall, grant.until >= .now else { throw QXLError.expired }
         attemptedInstall = true
         do { return try await check(vm:grant.subject.uuid,install:true,adapter:grant.subject.adapter) } catch { throw QXLError.uncertain }
     }
@@ -201,8 +222,13 @@ actor QXLManagement {
         throw QXLError.unavailable
     }
 
-    private func check(vm:UUID, install:Bool, adapter:QXLAdapter) async throws -> QXLResult {
-        let launched = try await call("agent/exec",post:["command":QXLGuestCheck.command(uuid:vm,install:install,adapter:adapter)])
+    private func check(vm:UUID, install:Bool, adapter:QXLAdapter, action:Action = .driver) async throws -> QXLResult {
+        var command = QXLGuestCheck.command(uuid:vm,install:install,adapter:adapter)
+        if action == .service {
+            guard adapter == .virtio else { throw QXLError.unsupported }
+            command[command.count - 1] = QXLGuestCheck.serviceScript(uuid:vm,install:install)
+        }
+        let launched = try await call("agent/exec",post:["command":command])
         guard let pid = launched["pid"] as? Int, pid > 0, pid <= Int(Int32.max) else { throw QXLError.unavailable }
         let until = ContinuousClock.now + .seconds(120)
         repeat {
@@ -211,6 +237,11 @@ actor QXLManagement {
             guard let exited = r["exited"] as? NSNumber, [0,1].contains(exited.intValue) else { throw QXLError.unavailable }
             if exited.intValue == 1 {
                 guard r["signal"] == nil, let code = r["exitcode"] as? Int else { return .unknown }
+                if action == .driver && (51...55).contains(code) { return .unknown }
+                if action == .service {
+                    let allowed = [31,32,33,34,38,39,42,43,45,52,53,54] + (install ? [37,55] : [51])
+                    guard allowed.contains(code) else { return .unknown }
+                }
                 return adapter.validate(QXLResult(exitCode:code))
             }
             try await Task.sleep(for:.seconds(1))

@@ -41,3 +41,24 @@ class RepairKits(unittest.TestCase):
             result = self.run_build("--output",directory,"--source-commit","bad commit","--linux-only")
             self.assertNotEqual(result.returncode,0)
             self.assertEqual(list(Path(directory).iterdir()),[])
+
+    def test_offline_app_guide_matches_guest_kits_and_pinned_windows_media(self):
+        sheet = (ROOT/"MacRemoteViewer/App/QXLInstallSheet.swift").read_text()
+        self.assertIn("DisplayRepairManual(",sheet)
+        guide = sheet.split("private struct DisplayRepairManual: View {",1)[1]
+        docs = (ROOT/"docs/windows-qxl-driver.md").read_text()
+        import re
+        for target in ["virtio-win-0.1.302.iso","spice-qxl-wddm-dod-0.21-no-MSIs.zip"]:
+            url = next(u for u in re.findall(r"https://[^\s)]+",docs) if u.endswith("/"+target))
+            self.assertIn(url,guide)
+        pin = re.search(r"MSI.*?固定 SHA-256 \x60([a-f0-9]{64})\x60", docs, re.S)
+        self.assertIsNotNone(pin)
+        self.assertIn(pin.group(1),guide)
+        exporter=(ROOT/"BuildSupport/windows-display-repair-local.swift").read_text()
+        for option in ["InstallService","Install"]:
+            self.assertIn("$"+option,exporter)
+            self.assertIn("Repair-Display.ps1 -"+option,guide)
+        for step in ["--check","--install --yes","--uninstall --yes"]:
+            self.assertIn("install_qxl_preferred.py "+step,guide)
+        self.assertNotIn("/actions/runs/",guide)
+        self.assertNotIn("QXLManagement",guide)

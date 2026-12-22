@@ -9,7 +9,7 @@ struct WindowsGuestRepairExporter {
                 .replacingOccurrences(of: #"\bexit\b"#, with: "return", options: .regularExpression)
         }
         print(#"""
-        param([switch]$Install)
+        param([switch]$Install,[switch]$InstallService)
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
         """#)
@@ -19,8 +19,14 @@ struct WindowsGuestRepairExporter {
         ] {
             print("function \(name) {\n\(body(adapter, install))\n}")
         }
+        for (name,install) in [("CheckService",false),("InstallServiceFeature",true)] {
+            let script=QXLGuestCheck.serviceScript(uuid:nil,install:install)
+                .replacingOccurrences(of:#"\bexit\b"#,with:"return",options:.regularExpression)
+            print("function \(name) {\n\(script)\n}")
+        }
         print(#"""
         try {
+          if($Install -and $InstallService){Write-Output 'Select only one operation: -Install (driver) OR -InstallService (optional service).';exit 1}
           $expectedLocalUUID = [Guid](Get-CimInstance Win32_ComputerSystemProduct).UUID
           if($expectedLocalUUID -eq [Guid]::Empty -or $expectedLocalUUID.ToString() -eq 'ffffffff-ffff-ffff-ffff-ffffffffffff'){
             Write-Output 'Cannot verify this local Windows device.'; exit 1
@@ -37,6 +43,20 @@ struct WindowsGuestRepairExporter {
           $driver = if($qxl){'QXL 0.21, Windows 10 x64'}else{'VirtIO GPU DOD 0.1.302-1, Windows 11 x64'}
           $result = if($qxl){CheckQxl}else{CheckVirtio}
           Write-Output ('Local driver: '+$driver)
+          if($InstallService -or ($virt -and !$Install -and $result -in 42,43,44,45)){
+            if(!$virt){Write-Output 'VioGpuSrv is for Windows 11 VirtIO GPU only; no changes.';exit 1}
+            if($result -eq 42){Write-Output 'VioGpuSrv is already Running and Automatic. No action. Verify actual guest geometry separately.';exit 0}
+            if($result -ne 44){Write-Output ('Service maintenance refused: active signed GPU and absent service required (driver status '+$result+'). Check Services; no changes.');exit 1}
+            $check=CheckService
+            if($check -ne 51){Write-Output ('Service preflight refused (status '+$check+'). See Official-Windows-Media.md; nothing installed.');exit 1}
+            if(!$InstallService){Write-Output 'Eligible: rerun with -InstallService to add VioGpuSrv only. Check only; no changes.';exit 0}
+            $reply=Read-Host 'Add ONLY VioGpuSrv to existing 0.1.302 installation from SHA-256-pinned, unsigned x64 MSI? No restart. Type SERVICE to confirm'
+            if($reply -cne 'SERVICE'){Write-Output 'Cancelled; nothing installed.';exit 0}
+            $check=InstallServiceFeature
+            if($check -eq 55){Write-Output 'Verified: service feature local, other features unchanged, VioGpuSrv Running/Automatic. Check requested vs guest-reported resolution after two different resizes.';exit 0}
+            if($check -eq 37){Write-Output 'MSI asks for restart; not restarted. Verify manually; do not automatically retry.';exit 2}
+            Write-Output ('Service installation not confirmed (status '+$check+'). Verify manually; no automatic retry.');exit 1
+          }
           if($result -in 22,42,43,44,45){
              Write-Output ('Compatible signed driver already active (status '+$result+'). Actual resolution not verified.');exit 0
           }

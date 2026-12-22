@@ -45,12 +45,12 @@ final class QXLGuestPolicyTests: XCTestCase {
         let gpu=mock.replacingOccurrences(of:"VEN_1B36&DEV_0100&SUBSYS_11001AF4",with:hardware)
             .replacingOccurrences(of:"QxlDod",with:"VioGpuDod").replacingOccurrences(of:"10.0.0.21000",with:"100.103.104.30200")
             .replacingOccurrences(of:"26100",with:"26200")
-            .replacingOccurrences(of:"default {throw",with:"'Win32_Service' {return @{State='Running'}};default {throw")
+            .replacingOccurrences(of:"default {throw",with:"'Win32_Service' {return @{State='Running';StartMode='Auto'}};default {throw")
         let virtio=QXLGuestCheck.command(uuid:uuid,install:false,adapter:.virtio).last!
         for (fixture,script,status) in [(gpu,readOnly,32),(mock,virtio,32),(gpu,virtio,42),
                     (gpu.replacingOccurrences(of:"State='Running'",with:"State='Stopped'"),virtio,43),
-                    (gpu.replacingOccurrences(of:"return @{State='Running'}",with:"return @()"),virtio,44),
-                    (gpu.replacingOccurrences(of:"return @{State='Running'}",with:"throw 'test-denied'"),virtio,45),
+                    (gpu.replacingOccurrences(of:"return @{State='Running';StartMode='Auto'}",with:"return @()"),virtio,44),
+                    (gpu.replacingOccurrences(of:"return @{State='Running';StartMode='Auto'}",with:"throw 'test-denied'"),virtio,45),
                     (gpu.replacingOccurrences(of:"Service='VioGpuDod'",with:"Service='BasicDisplay'").replacingOccurrences(of:"26200",with:"19045"),virtio,38),
                     (gpu.replacingOccurrences(of:"REV_01",with:"REV_11"),virtio,32)] {
             let p=Process();p.executableURL=try shell();p.arguments=["-NoProfile","-NonInteractive","-Command",fixture+"\n"+script]

@@ -158,6 +158,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: MacRemoteViewer-GuestRepair-kits
@@ -199,6 +202,11 @@ jobs:
           }
           Write-Output 'MRV_WINDOWS_GUEST_REPAIR_KIT_CHECK_ONLY_OK'
           exit 0
+
+      - name: Check fixed MSI identity and service feature without installing it
+        shell: powershell
+        run: |
+          ./GuestTools/test_viogpu_official_media.ps1 -KitScript 'windows-guest-kit/Repair-Display.ps1' -Scratch $env:RUNNER_TEMP
 
   spice-source-audit:
     runs-on: macos-15
@@ -307,6 +315,10 @@ jobs:
         run: python3 BuildSupport/verify-dmg.py dist/*.dmg --bom dist/*.bom.json
       - name: Smoke test copied app from final DMG
         run: python3 BuildSupport/verify-dmg.py dist/*.dmg --bom dist/*.bom.json --smoke
+      - name: Verify cold and background-app Finder-style open on the packaged app
+        run: |
+          xcrun swiftc -parse-as-library BuildSupport/test-finder-open.swift -o "$RUNNER_TEMP/test-finder-open"
+          "$RUNNER_TEMP/test-finder-open" "$PWD/dist/work/Mac Remote Viewer.app"
       - name: Exercise real SPICE TLS link on loopback
         run: python3 BuildSupport/test-loopback-tls.py --app "dist/work/Mac Remote Viewer.app"
       - name: Install test-only SPICE server

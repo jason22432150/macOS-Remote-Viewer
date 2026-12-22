@@ -98,6 +98,33 @@ final class QXLAPITests: XCTestCase {
         let commands=try await f.commandBodies()
         XCTAssertTrue(commands.allSatisfy{$0.last!.contains("viogpudo.inf") && !$0.last!.contains("qxldod.inf")})
     }
+    func testServiceMaintenanceIsSeparateRevalidatedAndSingleUse() async throws {
+        let (api,f,u)=try setup()
+        await f.setVga("virtio")
+        _ = try await api.openManagedSession()
+        await f.setCodes([44,51,51,55,42])
+        let report=try await api.inspect(expected:u)
+        XCTAssertEqual(report.state,.serviceReady)
+        let grant=try XCTUnwrap(report.permit)
+        let before=try await f.commandBodies()
+        XCTAssertFalse(before.joined().contains { $0.contains("ADDLOCAL=") })
+        let after=try await api.confirm(grant)
+        XCTAssertEqual(after,.serviceInstalled)
+        do { _=try await api.confirm(grant); XCTFail("service permit replay") } catch {}
+        let calls=try await f.commandBodies()
+        XCTAssertEqual(calls.filter { $0.last!.contains("ADDLOCAL=") }.count,1)
+        XCTAssertFalse(calls.contains { $0.last!.contains("/add-driver") })
+    }
+    func testServiceChangedStateRefusesWrite() async throws {
+        let (api,f,u)=try setup()
+        await f.setVga("virtio")
+        _ = try await api.openManagedSession()
+        await f.setCodes([44,51,43])
+        let report=try await api.inspect(expected:u)
+        do { _=try await api.confirm(try XCTUnwrap(report.permit)); XCTFail("changed service allowed") } catch {}
+        let calls=try await f.commandBodies()
+        XCTAssertFalse(calls.contains { $0.last!.contains("ADDLOCAL=") })
+    }
     func testChangedGPUAfterConfirmationAndCrossDriverExitFailClosed() async throws {
         let (api,f,u)=try setup()
         await f.setVga("virtio"); await f.setCodes([21,41])
