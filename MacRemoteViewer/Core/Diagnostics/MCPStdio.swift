@@ -10,7 +10,81 @@ public enum MCPDiagnosticsCommand {
     }
 }
 
-struct MCPStdio {
+private enum MCPRPCIdentity: Sendable, Equatable {
+    case string(String), number(Int64)
+
+    init?(_ input: Any?) {
+        guard let input else { return nil }
+        if let text = input as? String, text.utf8.count <= 256 { self = .string(text); return }
+        guard let n = input as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let v = n.doubleValue
+        guard v.isFinite, v.rounded(.towardZero) == v, abs(v) <= 9_007_199_254_740_991 else { return nil }
+        self = .number(Int64(v))
+    }
+
+    var json: Any {
+        switch self { case .string(let value): value; case .number(let value): value }
+    }
+}
+
+private final class MCPStdioOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private let output: FileHandle
+
+    init(_ output: FileHandle) { self.output = output }
+    func send(_ response: [String: Any]) -> Bool {
+        lock.withLock {
+            guard var data = try? JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]),
+                  data.count <= 32 * 1024 else { return false }
+            data.append(10)
+            do { try output.write(contentsOf: data); return true } catch { return false }
+        }
+    }
+}
+
+private final class MCPStdioActions: @unchecked Sendable {
+    private struct Active: Sendable {
+        let id: MCPRPCIdentity
+        let flag: MCPActionCancellation
+    }
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "mrv-mcp-stdio-action")
+    private let client: MCPActionClient
+    private var active: Active?
+
+    init(endpoint: MCPSocketEndpoint) { client = MCPActionClient(endpoint: endpoint) }
+
+    func begin(_ request: MCPActionRequest, id: MCPRPCIdentity,
+               onReply: @escaping @Sendable (MCPActionOutcome) -> Void) -> Bool {
+        let invocation = Active(id: id, flag: MCPActionCancellation())
+        let accepted = lock.withLock {
+            guard active == nil else { return false }
+            active = invocation
+            return true
+        }
+        guard accepted else { return false }
+        queue.async { [self] in
+            let result = client.invoke(request, cancellation: invocation.flag)
+            let reply = lock.withLock {
+                guard active?.flag === invocation.flag else { return false }
+                active = nil
+                return !invocation.flag.isCancelled
+            }
+            if reply { onReply(result) }
+        }
+        return true
+    }
+
+    func cancel(id: MCPRPCIdentity? = nil) {
+        lock.withLock {
+            guard let active, id == nil || active.id == id else { return }
+            active.flag.cancel()
+        }
+    }
+}
+
+struct MCPStdio: Sendable {
     private enum Tool: String, CaseIterable {
         case getAppInfo = "get_app_info"
         case listSessions = "list_sessions"
@@ -67,6 +141,9 @@ struct MCPStdio {
     }
 
     mutating func run(input: FileHandle, output: FileHandle) {
+        let writer = MCPStdioOutput(output)
+        let actions = MCPStdioActions(endpoint: .init(directory: endpoint.directory, channel: .operations))
+        defer { actions.cancel() }
         var chunk = [UInt8](repeating: 0, count: 4096)
         var line = Data()
         var overLimit = false
@@ -79,13 +156,9 @@ struct MCPStdio {
             }
             for byte in chunk.prefix(n) {
                 if byte == 10 {
-                    let response = overLimit ? failure(nil, -32700, "Input exceeds 32 KiB") : process(line)
-                    if let response {
-                        guard var data = try? JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]),
-                              data.count <= Self.maxLine else { return }
-                        data.append(10)
-                        do { try output.write(contentsOf: data) } catch { return }
-                    }
+                    let response = overLimit ? failure(nil, -32700, "Input exceeds 32 KiB")
+                        : process(line, actions: actions, writer: writer)
+                    if let response, !writer.send(response) { return }
                     overLimit = false
                     line.removeAll(keepingCapacity: true)
                 } else if !overLimit {
@@ -98,7 +171,7 @@ struct MCPStdio {
         }
     }
 
-    private mutating func process(_ line: Data) -> [String: Any]? {
+    private mutating func process(_ line: Data, actions: MCPStdioActions, writer: MCPStdioOutput) -> [String: Any]? {
         // JSONSerialization may also accept UTF-16/32; stdio permits UTF-8 only.
         guard String(data: line, encoding: .utf8) != nil, !line.contains(0),
               let json = try? JSONSerialization.jsonObject(with: line, options: .fragmentsAllowed) else {
@@ -109,13 +182,16 @@ struct MCPStdio {
             return failure(nil, -32600, "Invalid request")
         }
         let id = rpc["id"]
-        if let id, !Self.validID(id) { return failure(nil, -32600, "Invalid request ID") }
+        if let id, MCPRPCIdentity(id) == nil { return failure(nil, -32600, "Invalid request ID") }
         if let params = rpc["params"], !(params is [String: Any]) {
             return id.map { failure($0, -32602, "Invalid parameters") }
         }
         let params = rpc["params"] as? [String: Any] ?? [:]
         if id == nil {
             if method == "notifications/initialized", initialized { legacyReady = true }
+            if method == "notifications/cancelled", let cancelled = MCPRPCIdentity(params["requestId"]) {
+                actions.cancel(id: cancelled)
+            }
             return nil
         }
         if method == "initialize" {
@@ -153,17 +229,53 @@ struct MCPStdio {
         switch method {
         case "tools/list":
             guard Set(params.keys).isSubset(of: ["_meta"]) else { return failure(id, -32602, "Invalid tools/list parameters") }
-            return success(id, ["tools": Tool.allCases.map(\.specification)], modern: modern)
+            return success(id, ["tools": Tool.allCases.map(\.specification) + MCPActionKind.allCases.map(\.tool)], modern: modern)
         case "tools/call":
             guard Set(params.keys).isSubset(of: ["name", "arguments", "_meta"]),
-                  let name = params["name"] as? String, let tool = Tool(rawValue: name),
-                  params["arguments"] == nil || params["arguments"] is [String: Any],
-                  let args = validateArguments(params["arguments"] as? [String: Any] ?? [:], for: tool) else {
+                  let name = params["name"] as? String,
+                  params["arguments"] == nil || params["arguments"] is [String: Any] else {
                 return failure(id, -32602, "Unknown tool or invalid arguments")
             }
-            return success(id, call(tool, sessionID: args.id, limit: args.limit), modern: modern)
+            let values = params["arguments"] as? [String: Any] ?? [:]
+            if let tool = Tool(rawValue: name), let args = validateArguments(values, for: tool) {
+                return success(id, call(tool, sessionID: args.id, limit: args.limit), modern: modern)
+            }
+            if let kind = MCPActionKind(rawValue: name), let request = actionRequest(kind, values),
+               let requestIdentity = MCPRPCIdentity(id) {
+                let protocolState = self
+                if actions.begin(request, id: requestIdentity, onReply: { reply in
+                    _ = writer.send(protocolState.success(requestIdentity.json, protocolState.actionResult(reply), modern: modern))
+                }) { return nil }
+                return success(id, actionResult(.init(code: .busy)), modern: modern)
+            }
+            return failure(id, -32602, "Unknown tool or invalid arguments")
         default: return failure(id, -32601, "Method not found")
         }
+    }
+
+    private func actionRequest(_ kind: MCPActionKind, _ args: [String: Any]) -> MCPActionRequest? {
+        let keys: Set<String> = kind == .setResolution ? ["session_id", "request_id", "mode", "width", "height"] : ["session_id", "request_id"]
+        guard Set(args.keys).isSubset(of: keys),
+              let session = args["session_id"] as? String, session.utf8.count == 36, let sessionID = UUID(uuidString: session),
+              let request = args["request_id"] as? String, request.utf8.count == 36, let requestID = UUID(uuidString: request) else { return nil }
+        var value = MCPActionRequest(kind: kind, requestID: requestID, sessionID: sessionID)
+        if kind == .setResolution {
+            guard let mode = args["mode"] as? String, let parsed = MCPResolutionMode(rawValue: mode) else { return nil }
+            value.mode = parsed
+            for name in ["width", "height"] where args[name] != nil {
+                guard let num = args[name] as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID(),
+                      (1...GuestResolutionPolicy.maximumDimension).contains(num.intValue),
+                      num.doubleValue == Double(num.intValue) else { return nil }
+                if name == "width" { value.width = num.intValue } else { value.height = num.intValue }
+            }
+        }
+        return value.isValid ? value : nil
+    }
+
+    private func actionResult(_ reply: MCPActionOutcome) -> [String: Any] {
+        toolResult(["outcome": reply.code.rawValue, "message": reply.code.guidance,
+                    "requested": dimensions(reply.requested), "guest_reported": dimensions(reply.reported)],
+                   error: !reply.code.isSuccess)
     }
 
     private func validateArguments(_ values: [String: Any], for tool: Tool) -> (id: UUID?, limit: Int)? {
@@ -189,7 +301,8 @@ struct MCPStdio {
         if tool == .getAppInfo {
             return toolResult(["app": "Mac Remote Viewer", "mcp_server_version": version, "schema_version": 1,
                                "diagnostics": snapshot == nil ? "unavailable" : "live",
-                               "privacy": "Read-only, same-user diagnostics. No raw logs or guest inputs."])
+                               "operations_enabled": snapshot?.operationsEnabled ?? false,
+                               "privacy": "Same-user diagnostics without raw logs or guest inputs. Operations require App opt-in."])
         }
         guard let snapshot else {
             return toolError("diagnostics_unavailable",
@@ -279,10 +392,4 @@ struct MCPStdio {
         return ["jsonrpc": "2.0", "id": id ?? NSNull(), "error": result]
     }
 
-    private static func validID(_ id: Any) -> Bool {
-        if let text = id as? String { return text.utf8.count <= 256 }
-        guard let n = id as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return false }
-        let v = n.doubleValue
-        return v.isFinite && v.rounded(.towardZero) == v && abs(v) <= 9_007_199_254_740_991
-    }
 }

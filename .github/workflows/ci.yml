@@ -207,7 +207,7 @@ jobs:
       - name: Package verified Release app
         run: python3 BuildSupport/package-portable.py --app "$RUNNER_TEMP/mrv-release/Build/Products/Release/Mac Remote Viewer.app"
       - name: Exercise packaged MCP stdio entrypoint
-        run: python3 BuildSupport/test-mcp-entrypoint.py --binary "dist/work/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer"
+        run: python3 BuildSupport/test-mcp-entrypoint.py --appkit-confirmation --binary "dist/work/Mac Remote Viewer.app/Contents/MacOS/Mac Remote Viewer"
       - name: Validate CycloneDX schema and signed bundle inventory
         run: |
           python3 -m venv "$RUNNER_TEMP/sbom-venv"

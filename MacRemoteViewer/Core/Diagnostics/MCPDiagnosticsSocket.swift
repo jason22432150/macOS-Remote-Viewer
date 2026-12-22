@@ -4,9 +4,11 @@ import Foundation
 /// Fixed, same-user local transport; never accepts commands or paths from a client.
 struct MCPSocketEndpoint: Sendable {
     static let maxBytes = 32 * 1024
+    enum Channel: String, Sendable { case snapshot, operations }
     let directory: String
-    var path: String { directory + "/snapshot.sock" }
-    var lockPath: String { directory + "/publisher.lock" }
+    var channel: Channel = .snapshot
+    var path: String { directory + "/" + channel.rawValue + ".sock" }
+    var lockPath: String { directory + (channel == .snapshot ? "/publisher.lock" : "/operations.lock") }
     var uid: uid_t { getuid() }
 
     static var local: Self { .init(directory: "/private/tmp/mrv-mcp-\(getuid())") }
@@ -36,13 +38,53 @@ struct MCPSocketEndpoint: Sendable {
         }
     }
 
-    func read() -> MCPDiagnosticsSnapshot? {
+    private enum StartError: Error { case unavailable }
+    struct Listener: Sendable { let fd: Int32; let lock: Int32; let inode: ino_t }
+
+    func bindListener() throws -> Listener {
+        guard validateDirectory(create: true) else { throw StartError.unavailable }
+        let lock = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard lock >= 0 else { throw StartError.unavailable }
+        var locked = false
+        defer { if !locked { close(lock) } }
+        var info = stat()
+        guard fstat(lock, &info) == 0, info.st_uid == uid, info.st_nlink == 1,
+              info.st_mode & 0o177777 == (S_IFREG | 0o600), flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw StartError.unavailable
+        }
+        // Only a previous publisher's verified socket can be replaced, and only
+        // while this process owns the exclusive lock.
+        if lstat(path, &info) == 0 {
+            guard validateSocket(&info), unlink(path) == 0 else { throw StartError.unavailable }
+        } else if errno != ENOENT { throw StartError.unavailable }
+
+        let fd = makeSocket()
+        guard fd >= 0 else { throw StartError.unavailable }
+        var active = false
+        defer { if !active { close(fd) } }
+        guard withAddress({ bind(fd, $0, $1) }) == 0 else { throw StartError.unavailable }
+        guard chmod(path, 0o600) == 0, validateSocket(&info), listen(fd, 8) == 0 else {
+            unlink(path)
+            throw StartError.unavailable
+        }
+        locked = true
+        active = true
+        return .init(fd: fd, lock: lock, inode: info.st_ino)
+    }
+
+    func withdraw(_ listener: Listener) {
+        var info = stat()
+        if validateSocket(&info), info.st_ino == listener.inode { unlink(path) }
+        close(listener.lock)
+    }
+
+    func connectPeer(deadline: UInt64) -> Int32? {
         var original = stat(), current = stat()
         guard validateDirectory(create: false), validateSocket(&original) else { return nil }
         let fd = makeSocket()
         guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        let deadline = MCPDiagnosticsSnapshot.now + 450
+        var valid = false
+        defer { if !valid { close(fd) } }
         guard let connected = withAddress({ connect(fd, $0, $1) }) else { return nil }
         if connected != 0 {
             guard errno == EINPROGRESS, waitFor(fd, mode: Int16(POLLOUT), deadline: deadline) else { return nil }
@@ -52,6 +94,14 @@ struct MCPSocketEndpoint: Sendable {
         }
         guard ownedPeer(fd), validateSocket(&current), current.st_ino == original.st_ino,
               current.st_dev == original.st_dev else { return nil }
+        valid = true
+        return fd
+    }
+
+    func read() -> MCPDiagnosticsSnapshot? {
+        let deadline = MCPDiagnosticsSnapshot.now + 450
+        guard let fd = connectPeer(deadline: deadline) else { return nil }
+        defer { close(fd) }
         var data = Data()
         var bytes = [UInt8](repeating: 0, count: 4096)
         while waitFor(fd, mode: Int16(POLLIN), deadline: deadline) {
@@ -71,7 +121,7 @@ struct MCPSocketEndpoint: Sendable {
         return nil
     }
 
-    fileprivate func ownedPeer(_ fd: Int32) -> Bool {
+    func ownedPeer(_ fd: Int32) -> Bool {
         var peer: uid_t = 0
         var group: gid_t = 0
         return getpeereid(fd, &peer, &group) == 0 && peer == uid
@@ -84,13 +134,13 @@ struct MCPSocketEndpoint: Sendable {
         return fd
     }
 
-    fileprivate static func configure(_ fd: Int32) -> Bool {
+    static func configure(_ fd: Int32) -> Bool {
         var yes: Int32 = 1
         return fcntl(fd, F_SETFL, O_NONBLOCK) != -1 && fcntl(fd, F_SETFD, FD_CLOEXEC) != -1
             && setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0
     }
 
-    private func waitFor(_ fd: Int32, mode: Int16, deadline: UInt64) -> Bool {
+    func waitFor(_ fd: Int32, mode: Int16, deadline: UInt64) -> Bool {
         while MCPDiagnosticsSnapshot.now < deadline {
             var state = pollfd(fd: fd, events: mode, revents: 0)
             let remaining = Int32(deadline - min(deadline, MCPDiagnosticsSnapshot.now))
@@ -105,46 +155,20 @@ struct MCPSocketEndpoint: Sendable {
 /// The bounded state is copied from the App. An AF_UNIX peer gets one reply,
 /// after which the connection closes; the server never reads peer bytes.
 final class MCPDiagnosticsSocket: @unchecked Sendable {
-    private enum StartError: Error { case unavailable }
     private let endpoint: MCPSocketEndpoint
     private let queue = DispatchQueue(label: "mrv-mcp-publisher")
     private let queueKey = DispatchSpecificKey<UInt8>()
     private let snapshotLock = NSLock()
     private var snapshot: (bytes: Data, at: UInt64)?
     private var source: DispatchSourceRead?
-    private var fileLock: Int32 = -1
-    private var socketInode: ino_t?
+    private var binding: MCPSocketEndpoint.Listener?
 
     init(endpoint: MCPSocketEndpoint = .local) throws {
         self.endpoint = endpoint
         queue.setSpecific(key: queueKey, value: 1)
-        guard endpoint.validateDirectory(create: true) else { throw StartError.unavailable }
-        let lock = open(endpoint.lockPath, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
-        guard lock >= 0 else { throw StartError.unavailable }
-        var locked = false
-        defer { if !locked { close(lock) } }
-        var info = stat()
-        guard fstat(lock, &info) == 0, info.st_uid == endpoint.uid, info.st_nlink == 1,
-              info.st_mode & 0o177777 == (S_IFREG | 0o600), flock(lock, LOCK_EX | LOCK_NB) == 0 else {
-            throw StartError.unavailable
-        }
-        // Only a previous publisher's verified socket can be replaced, and only
-        // while this process owns the exclusive lock.
-        if lstat(endpoint.path, &info) == 0 {
-            guard endpoint.validateSocket(&info), unlink(endpoint.path) == 0 else { throw StartError.unavailable }
-        } else if errno != ENOENT { throw StartError.unavailable }
-
-        let fd = endpoint.makeSocket()
-        guard fd >= 0 else { throw StartError.unavailable }
-        var active = false
-        defer { if !active { close(fd) } }
-        guard endpoint.withAddress({ bind(fd, $0, $1) }) == 0 else { throw StartError.unavailable }
-        guard chmod(endpoint.path, 0o600) == 0, endpoint.validateSocket(&info), listen(fd, 8) == 0 else {
-            unlink(endpoint.path)
-            throw StartError.unavailable
-        }
-        fileLock = lock
-        socketInode = info.st_ino
+        let binding = try endpoint.bindListener()
+        self.binding = binding
+        let fd = binding.fd
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in
             guard let self else { return }
@@ -152,8 +176,6 @@ final class MCPDiagnosticsSocket: @unchecked Sendable {
         }
         source.setCancelHandler { _ = close(fd) }
         self.source = source
-        locked = true
-        active = true
         source.resume()
     }
 
@@ -180,14 +202,8 @@ final class MCPDiagnosticsSocket: @unchecked Sendable {
     private func stopOnQueue() {
         source?.cancel()
         source = nil
-        guard fileLock >= 0 else { return }
-        var info = stat()
-        if let socketInode, endpoint.validateSocket(&info), info.st_ino == socketInode {
-            unlink(endpoint.path)
-        }
-        close(fileLock)
-        fileLock = -1
-        socketInode = nil
+        if let binding { endpoint.withdraw(binding) }
+        binding = nil
     }
 
     private func serve(listener: Int32) {

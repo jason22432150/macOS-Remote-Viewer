@@ -52,6 +52,16 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case localMCPDiagnostics
     case localMCPDiagnosticsHelp
     case localMCPDiagnosticsUnavailable
+    case mcpOperations
+    case mcpOperationsHelp
+    case mcpApproveTitle
+    case mcpApproveTarget
+    case mcpApproveFixed
+    case mcpApproveMatch
+    case mcpApproveDisconnect
+    case mcpApproveReconnect
+    case mcpApproveCancel
+    case mcpApproveAllow
     case scrollDirection
     case scrollNatural
     case horizontalScrollCompatibility
@@ -204,6 +214,16 @@ public enum L10n {
         .settingsConnectionFile: "連線檔",
         .settingsDisplay: "畫面",
         .settingsDiagnostics: "診斷",
+        .mcpOperations: "允許 MCP 操作",
+        .mcpOperationsHelp: "只對本次 App 執行有效。只允許目前前景分頁；變更解析度、中斷與重連要在此 App 逐次確認。",
+        .mcpApproveTitle: "允許這項 MCP 操作？",
+        .mcpApproveTarget: "目前選取的第 %@ 個分頁（工作階段 %@）",
+        .mcpApproveFixed: "只把此工作階段的解析度改為固定 %@。遠端系統仍可能不套用。",
+        .mcpApproveMatch: "切換此工作階段為配合視窗，目前將要求 %@。遠端系統仍可能不套用。",
+        .mcpApproveDisconnect: "只中斷此分頁的連線，保留分頁。不會關閉或重啟遠端 VM。",
+        .mcpApproveReconnect: "開啟檔案選擇器，讓你手動選新的 .vv。不會重用舊票證或自動重連。",
+        .mcpApproveCancel: "取消",
+        .mcpApproveAllow: "允許這一次",
         .localMCPDiagnostics: "本機 MCP 診斷",
         .localMCPDiagnosticsHelp: "只讓同一個 macOS 使用者的 MCP 程式讀取工作階段狀態與近期事件。關閉後立即停止分享。不含帳密、主機位址、剪貼簿、畫面或原始日誌。",
         .localMCPDiagnosticsUnavailable: "無法啟動本機診斷。確認沒有其他 App 執行個體後，關閉此選項再重開。",
@@ -322,6 +342,16 @@ public enum L10n {
         .settingsConnectionFile: "Connection file",
         .settingsDisplay: "Display",
         .settingsDiagnostics: "Diagnostics",
+        .mcpOperations: "Allow MCP Operations",
+        .mcpOperationsHelp: "Applies only until this App quits. Only the current foreground tab is eligible. Resize changes, disconnect and reconnect each require confirmation in this App.",
+        .mcpApproveTitle: "Allow this MCP operation?",
+        .mcpApproveTarget: "Current tab %@ (session %@)",
+        .mcpApproveFixed: "Request a fixed %@ resolution for this session only. The guest may not apply it.",
+        .mcpApproveMatch: "Match the window for this session, currently %@. The guest may not apply it.",
+        .mcpApproveDisconnect: "Disconnect this tab only and keep the tab. The remote VM will not be shut down or restarted.",
+        .mcpApproveReconnect: "Open a picker for you to choose a fresh .vv. Earlier tickets are never reused, and no reconnect happens automatically.",
+        .mcpApproveCancel: "Cancel",
+        .mcpApproveAllow: "Allow Once",
         .localMCPDiagnostics: "Local MCP Diagnostics",
         .localMCPDiagnosticsHelp: "Allow MCP clients under your macOS user to read session status and recent events. Turning it off stops sharing. No credentials, host addresses, clipboard, screenshots, or raw logs.",
         .localMCPDiagnosticsUnavailable: "Cannot start local diagnostics. Check for another App instance, then turn the setting off and back on.",

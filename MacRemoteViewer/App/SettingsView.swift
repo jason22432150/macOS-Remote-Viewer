@@ -146,6 +146,16 @@ struct SettingsView: View {
                 Text(L10n.string(.recordLogsHelp, language: language))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Toggle(L10n.string(.mcpOperations, language: language), isOn: Binding(
+                    get: { model.mcpActions.isEnabled }, set: { model.mcpActions.setEnabled($0) }
+                ))
+                .disabled(!model.mcpDiagnosticsRunning)
+                Text(L10n.string(.mcpOperationsHelp, language: language))
+                    .font(.footnote).foregroundStyle(.secondary)
+                if model.mcpActions.failedToStart {
+                    Text(L10n.string(.localMCPDiagnosticsUnavailable, language: language))
+                        .font(.footnote).foregroundStyle(.orange)
+                }
                 Button(L10n.string(.openLogFolder, language: language)) {
                     model.revealLogFolder()
                 }

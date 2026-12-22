@@ -15,6 +15,7 @@ final class AppModel {
 
     let importer = VVFileImporter()
     private(set) var mcpDiagnosticsRunning = false
+    @ObservationIgnored lazy var mcpActions = MCPActionCoordinator(model: self)
     @ObservationIgnored private var mcpPublisher: MCPDiagnosticsSocket?
     @ObservationIgnored private var mcpSampling: Task<Void, Never>?
     @ObservationIgnored private var mcpJournal = MCPDiagnosticsJournal()
@@ -76,6 +77,7 @@ final class AppModel {
                 return (profiles, lastError)
             }.value
             guard let self else { return }
+            if !result.0.isEmpty { self.mcpActions.contextWillChange() }
             self.workspace.open(result.0)
             self.publishMCPSnapshot()
             self.welcomeError = result.1
@@ -104,15 +106,18 @@ final class AppModel {
     }
 
     func selectSession(_ sessionID: String) {
+        if workspace.selectedSessionID != sessionID { mcpActions.contextWillChange() }
         workspace.select(sessionID)
     }
 
     func closeSession() {
+        mcpActions.contextWillChange()
         workspace.closeSelected()
         publishMCPSnapshot()
     }
 
     func closeSession(_ sessionID: String) {
+        if workspace.selectedSessionID == sessionID { mcpActions.contextWillChange() }
         workspace.close(sessionID)
         publishMCPSnapshot()
     }
@@ -125,6 +130,7 @@ final class AppModel {
     }
 
     func stopMCPDiagnostics() {
+        mcpActions.disable()
         mcpSampling?.cancel()
         mcpSampling = nil
         mcpPublisher?.stop()
@@ -152,12 +158,13 @@ final class AppModel {
         }
     }
 
-    private func publishMCPSnapshot() {
+    func publishMCPSnapshot() {
         guard let mcpPublisher else { return }
+        mcpActions.reviewCurrentContext()
         let now = MCPDiagnosticsSnapshot.now
         let controllers = workspace.sessions.suffix(MCPDiagnosticsJournal.sessionLimit)
         mcpJournal.update(controllers.map(\.mcpObservation), at: now, truncated: controllers.count < workspace.sessions.count)
-        mcpPublisher.publish(mcpJournal.snapshot(at: now))
+        mcpPublisher.publish(mcpJournal.snapshot(at: now, operationsEnabled: mcpActions.isEnabled))
     }
 
     /// 即使尚未寫入任何 log，也先建立資料夾再開啟 Finder。

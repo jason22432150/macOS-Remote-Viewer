@@ -175,6 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if arguments.contains("--startup-smoke-test") {
             runStartupSmokeTest()
+        } else if arguments.contains("--mcp-confirmation-probe") {
+            runMCPConfirmationProbe()
         } else if arguments.contains("--scanout-runtime-probe") || arguments.contains("--scanout-drawable-probe") {
             runScanoutRuntimeProbe(presentDrawable: arguments.contains("--scanout-drawable-probe"))
         } else if let index = arguments.firstIndex(of: "--loopback-tls-probe") {
@@ -2168,6 +2170,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Explicit test mode only. No .vv, credentials, network connection or guest input.
+    /// This integration-only probe opens and cancels the real local sheet.
+    /// It has no App operation host, session, file, connection or guest.
+    private func runMCPConfirmationProbe() {
+        let request = MCPActionRequest(kind: .setResolution, requestID: UUID(), sessionID: UUID(),
+                                       mode: .fixed, width: 1920, height: 1080)
+        let alert = MCPActionCoordinator.makeAlert(request, tab: 2, size: .init(width: 1920, height: 1080), language: .english)
+        guard alert.buttons.count == 2, alert.buttons[0].keyEquivalent == "\r",
+              alert.buttons[1].keyEquivalent.isEmpty, alert.informativeText.contains("1920×1080"),
+              alert.informativeText.contains(String(request.sessionID.uuidString.prefix(8))) else { Darwin.exit(1) }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 280),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "MCP Synthetic Confirmation"
+        window.orderFront(nil)
+        alert.beginSheetModal(for: window) { answer in
+            guard answer == .alertFirstButtonReturn else { Darwin.exit(1) }
+            print("MRV_MCP_APPKIT_CONFIRMATION_OK")
+            fflush(nil)
+            Darwin.exit(0)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard alert.window.sheetParent === window else { Darwin.exit(1) }
+            window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+            try? await Task.sleep(for: .seconds(3))
+            Darwin.exit(1)
+        }
+    }
+
     private func runStartupSmokeTest() {
         Task { @MainActor in
             do {
@@ -2225,6 +2255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? FileManager.default.removeItem(at: directory)
             portableRegistryDirectory = nil
         }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        if !isIntegrationProbe { model.mcpActions.contextWillChange() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

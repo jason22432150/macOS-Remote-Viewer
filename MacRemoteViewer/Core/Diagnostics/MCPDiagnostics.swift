@@ -69,6 +69,7 @@ struct MCPDiagnosticsSnapshot: Codable, Sendable {
     let sessions: [MCPSessionObservation]
     let events: [MCPDiagnosticEvent]
     let sessionsTruncated: Bool
+    var operationsEnabled: Bool?
 
     func isValid(at now: UInt64) -> Bool {
         guard schemaVersion == 1, capturedAt <= now, now - capturedAt <= 3_000,
@@ -121,8 +122,9 @@ struct MCPDiagnosticsJournal {
         sessions = next
     }
 
-    func snapshot(at now: UInt64) -> MCPDiagnosticsSnapshot {
-        .init(schemaVersion: 1, capturedAt: now, sessions: sessions, events: events, sessionsTruncated: sessionsTruncated)
+    func snapshot(at now: UInt64, operationsEnabled: Bool? = nil) -> MCPDiagnosticsSnapshot {
+        .init(schemaVersion: 1, capturedAt: now, sessions: sessions, events: events, sessionsTruncated: sessionsTruncated,
+              operationsEnabled: operationsEnabled)
     }
 }
 
