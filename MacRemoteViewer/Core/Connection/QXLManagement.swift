@@ -14,8 +14,15 @@ actor QXLManagement {
     nonisolated let target: QXLTarget
     private let secret: ConnectionProfile.Ticket
     private let send: @Sendable (URLRequest) async throws -> Data
-    private var boundAdapter: QXLAdapter?
-    private var permit: (id: UUID, vm: UUID, adapter: QXLAdapter, until: ContinuousClock.Instant)?
+    private struct Hardware: Equatable, Sendable {
+        let uuid: UUID
+        let adapter: QXLAdapter
+        let display: String
+        let platform: DisplayRepairPlatform
+    }
+    private var boundHardware: Hardware?
+    private var permit: (id: UUID, subject: Hardware, until: ContinuousClock.Instant)?
+    private var linuxPermit: (id: UUID, subject: Hardware, desktop: String, uid: Int, until: ContinuousClock.Instant)?
     private var busy = false
     private var attemptedInstall = false
 
@@ -62,7 +69,7 @@ actor QXLManagement {
         return result
     }
 
-    private func identity() async throws -> (uuid: UUID, adapter: QXLAdapter) {
+    private func identity() async throws -> Hardware {
         let config = try await call("config", query:[.init(name:"current",value:"1")])
         guard let raw=config["vga"] as? String, let s=config["smbios1"] as? String else { throw QXLError.configuration }
         let types=raw.split(separator:",").compactMap { field -> String? in
@@ -80,9 +87,15 @@ actor QXLManagement {
         guard uuidFields.count == 1, let u = UUID(uuidString:String(uuidFields[0].dropFirst(5))),
               !["00000000-0000-0000-0000-000000000000","FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"].contains(u.uuidString) else { throw QXLError.configuration }
         let os = try await call("agent/get-osinfo")
-        guard let result = os["result"] as? [String:Any], result["id"] as? String == "mswindows",
+        guard let result = os["result"] as? [String:Any], let osID = result["id"] as? String,
               ["x86_64","amd64"].contains((result["machine"] as? String)?.lowercased() ?? "") else { throw QXLError.unsupported }
-        return (u,adapter)
+        switch osID {
+        case "mswindows":
+            return Hardware(uuid:u,adapter:adapter,display:raw,platform:.windows)
+        case "kali" where types[0] == "qxl":
+            return Hardware(uuid:u,adapter:.qxl,display:raw,platform:.linuxQXL)
+        default: throw QXLError.unsupported
+        }
     }
 
     /// Imported .vv files do not create a management binding. Generate and validate a fresh
@@ -102,7 +115,7 @@ actor QXLManagement {
            caPEM:VVParser.validatedCA(ca.replacingOccurrences(of:#"\n"#,with:"\n")),hostSubject:subject,ticket:.init(pw),
            deleteSourceFile:false,toggleFullscreen:HotKeyParser.parse("Shift+F11"),releaseCursor:HotKeyParser.parse("Ctrl+Alt+R"),
            secureAttention:HotKeyParser.parse("Ctrl+Alt+Ins"),unknownFieldNames:[],sourceIdentity:nil)
-        boundAdapter = hardware.adapter
+        boundHardware = hardware
         return (profile,hardware.uuid)
     }
 
@@ -110,10 +123,11 @@ actor QXLManagement {
         guard !busy else { throw QXLError.unavailable }
         busy = true; permit = nil; defer { busy = false }
         let hardware = try await identity()
-        guard hardware.uuid == expected, boundAdapter == nil || boundAdapter == hardware.adapter else { throw QXLError.configuration }
+        guard hardware.uuid == expected, hardware.platform == .windows,
+              boundHardware == nil || boundHardware == hardware else { throw QXLError.configuration }
         let state = try await check(vm:expected,install:false,adapter:hardware.adapter)
         let id = UUID()
-        if state == hardware.adapter.ready && !attemptedInstall { permit = (id,expected,hardware.adapter,.now + .seconds(90)) }
+        if state == hardware.adapter.ready && !attemptedInstall { permit = (id,hardware,.now + .seconds(90)) }
         return QXLPreflight(state:state,permit:permit?.id)
     }
 
@@ -121,11 +135,70 @@ actor QXLManagement {
         guard !busy, !attemptedInstall, let grant = permit, grant.id == id, grant.until >= .now else { throw QXLError.expired }
         busy = true; permit = nil; defer { busy = false }
         let hardware = try await identity()
-        guard hardware.uuid == grant.vm, hardware.adapter == grant.adapter else { throw QXLError.configuration }
+        guard hardware == grant.subject else { throw QXLError.configuration }
         try Task.checkCancellation()
         guard await stillActive() else { throw QXLError.expired }
         attemptedInstall = true
-        do { return try await check(vm:grant.vm,install:true,adapter:grant.adapter) } catch { throw QXLError.uncertain }
+        do { return try await check(vm:grant.subject.uuid,install:true,adapter:grant.subject.adapter) } catch { throw QXLError.uncertain }
+    }
+
+    func managedPlatform() -> DisplayRepairPlatform? { boundHardware?.platform }
+
+    func inspectLinux(expected: UUID, payload: LinuxRepairPayload) async throws -> LinuxRepairPreflight {
+        guard !busy else { throw QXLError.unavailable }
+        busy = true; linuxPermit = nil; defer { busy = false }
+        let subject = try await identity()
+        guard subject.platform == .linuxQXL, subject.uuid == expected,
+              subject == boundHardware else { throw QXLError.configuration }
+        let report = try await linuxCheck(subject, payload: payload, confirmedSession: nil)
+        if !attemptedInstall, (report.state == .absent || report.state == .partial),
+           let desktop = report.session, let uid = report.uid {
+            linuxPermit = (UUID(), subject, desktop, uid, .now + .seconds(90))
+        }
+        return LinuxRepairPreflight(state:report.state,uid:report.uid,permit:linuxPermit?.id)
+    }
+
+    func confirmLinux(_ id: UUID, payload: LinuxRepairPayload,
+                      stillActive: @escaping @Sendable () async -> Bool) async throws -> LinuxRepairState {
+        guard !busy, !attemptedInstall, let grant = linuxPermit, grant.id == id,
+              grant.until >= .now else { throw QXLError.expired }
+        busy = true; linuxPermit = nil; defer { busy = false }
+        guard await stillActive() else { throw QXLError.expired }
+        let current = try await identity()
+        guard current == grant.subject, current == boundHardware else { throw QXLError.configuration }
+        let before = try await linuxCheck(current,payload:payload,confirmedSession:nil)
+        guard before.session == grant.desktop, before.uid == grant.uid,
+              before.state == .absent || before.state == .partial else { throw QXLError.expired }
+        try Task.checkCancellation()
+        guard await stillActive(), grant.until >= .now else { throw QXLError.expired }
+        attemptedInstall = true
+        do {
+            let action = try await linuxCheck(current,payload:payload,confirmedSession:grant.desktop)
+            guard action.state == .configured, action.session == grant.desktop, action.uid == grant.uid,
+                  try await identity() == current else { throw QXLError.uncertain }
+            let after = try await linuxCheck(current,payload:payload,confirmedSession:nil)
+            guard after == action else { throw QXLError.uncertain }
+            return .configured
+        } catch { throw QXLError.uncertain }
+    }
+
+    private func linuxCheck(_ subject: Hardware, payload: LinuxRepairPayload,
+                            confirmedSession: String?) async throws -> LinuxRepairReport {
+        let launched = try await call("agent/exec",post:payload.request(vm:subject.uuid,session:confirmedSession))
+        guard let pid = launched["pid"] as? Int, (1...Int(Int32.max)).contains(pid) else { throw QXLError.unavailable }
+        let until = ContinuousClock.now + .seconds(30)
+        repeat {
+            try Task.checkCancellation()
+            let reply = try await call("agent/exec-status",query:[.init(name:"pid",value:String(pid))])
+            guard let exited = reply["exited"] as? NSNumber, [0,1].contains(exited.intValue) else { throw QXLError.unavailable }
+            if exited.intValue == 1 {
+                guard reply["signal"] == nil, reply["exitcode"] as? Int == 0,
+                      let text = reply["out-data"] as? String else { throw QXLError.unavailable }
+                return try LinuxRepairReport(json:text)
+            }
+            try await Task.sleep(for:.milliseconds(350))
+        } while ContinuousClock.now < until
+        throw QXLError.unavailable
     }
 
     private func check(vm:UUID, install:Bool, adapter:QXLAdapter) async throws -> QXLResult {

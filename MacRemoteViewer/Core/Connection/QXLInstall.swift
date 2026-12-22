@@ -36,7 +36,7 @@ enum QXLResult: Equatable {
 }
 
 /// Only explicitly supported PVE display types. Never guessed from a session title or a guest label.
-enum QXLAdapter: Sendable {
+enum QXLAdapter: Equatable, Sendable {
     case qxl, virtio
 
     var ready: QXLResult { self == .qxl ? .ready : .virtioReady }
