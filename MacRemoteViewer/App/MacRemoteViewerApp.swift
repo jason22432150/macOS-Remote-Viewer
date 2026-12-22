@@ -2313,7 +2313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // didFinishLaunching must not undo the intentional hide/minimize below.
                 windowPresentationTask?.cancel()
                 windowPresentationTask = nil
-                func requireState(_ name: String, _ condition: () -> Bool) async throws {
+                @MainActor func requireState(_ name: String, _ condition: @MainActor () -> Bool) async throws {
                     let limit = ContinuousClock.now + .seconds(6)
                     while !condition() {
                         guard ContinuousClock.now < limit else {
