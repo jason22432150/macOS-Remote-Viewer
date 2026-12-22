@@ -18,9 +18,17 @@ VIRTUAL = re.compile(r"Virtual-[1-9][0-9]{0,2}")
 CARD_CONNECTOR = re.compile(r"(card[0-9]+)-(.+)")
 SCREEN = re.compile(r"Screen 0: minimum [0-9]+ x [0-9]+, current ([0-9]{1,4}) x ([0-9]{1,4}), maximum [0-9]+ x [0-9]+")
 OUTPUT = re.compile(r"(\S+) (connected|disconnected|unknown connection)(?: (.*))?")
-AT_ORIGIN = re.compile(r"(?:primary )?([0-9]{1,4})x([0-9]{1,4})\+0\+0(?: normal)? \(normal left inverted right x axis y axis\)(?: .*)?")
+XID = r"0x[0-9a-f]{1,8}"
+AT_ORIGIN = re.compile(
+    rf"(?:primary )?([0-9]{{1,4}})x([0-9]{{1,4}})\+0\+0 \(({XID})\) normal"
+    r" \(normal left inverted right x axis y axis\)(?: [0-9]+mm x [0-9]+mm)?"
+)
 DIMENSIONS = re.compile(r"([1-9][0-9]{1,3})x([1-9][0-9]{1,3})")
-REFRESH = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,3})?)(\*\+?|\+\*?)?")
+MODE = re.compile(rf"  (\S+) \(({XID})\) +[0-9]+\.[0-9]{{3}}MHz(?: (.*))?")
+HORIZONTAL = re.compile(r"\s+h: width\s+([0-9]{1,4})\s+start .+")
+VERTICAL = re.compile(r"\s+v: height\s+([0-9]{1,4})\s+start .+?\s+clock\s+([0-9]{1,3}\.[0-9]{2})Hz\s*")
+CRTC = re.compile(r"\s+CRTC:\s+([0-9]{1,3})\s*")
+MATRIX_ROW = re.compile(r"\s*(-?[0-9]+\.[0-9]{6})\s+(-?[0-9]+\.[0-9]{6})\s+(-?[0-9]+\.[0-9]{6})\s*")
 MAX_OUTPUT = 64 * 1024
 INTERVAL = 1.25
 
@@ -42,12 +50,19 @@ class Size:
 
 
 @dataclass(frozen=True)
+class Timing:
+    size: Size
+    xid: str
+    refresh: str
+
+
+@dataclass(frozen=True)
 class Reading:
     name: str
     identity: str
-    active: Size
-    refresh: str
-    preferred: Optional[Size]  # None if absent or outside the supported bounds
+    crtc: int
+    active: Timing
+    preferred: Optional[Timing]  # None if absent or outside the supported bounds
 
 
 def check_session(system, uid, environ):
@@ -82,29 +97,8 @@ def discover_qxl(root=DRM):
         raise Refused("Could not verify the QXL display in Linux DRM.") from exc
 
 
-def flagged_rates(tokens):
-    """Accept the xrandr columns for a number, current star and preferred plus."""
-    refresh, flags = None, ""
-    for token in tokens:
-        rate = REFRESH.fullmatch(token)
-        if rate:
-            if flags:
-                yield refresh, flags
-            refresh, flags = rate[1], rate[2] or ""
-        elif refresh is not None and token in ("*", "+", "*+", "+*"):
-            # xrandr pads the current column with a blank when only preferred
-            # is set, so a real field can be printed as "59.96 +".
-            flags += token
-            if flags.count("*") > 1 or flags.count("+") > 1:
-                raise Refused("Contradictory XRandR mode flags.")
-        else:
-            raise Refused("Could not verify the XRandR mode flags.")
-    if flags:
-        yield refresh, flags
-
-
 def parse_randr(raw, expected, identity):
-    """Parse C-locale xrandr --query; never infer a preferred mode from the list order."""
+    """Verify one XRandR verbose snapshot, including an active mode not listed on its output."""
     if len(raw) > MAX_OUTPUT or not VIRTUAL.fullmatch(expected):
         raise Refused("The XRandR display could not be verified.")
     lines = raw.splitlines()
@@ -116,48 +110,79 @@ def parse_randr(raw, expected, identity):
         if not line:
             continue
         if line[0].isspace() and sections:
-            sections[-1][2].append(line.split())
+            sections[-1][3].append(line)
             continue
         output = OUTPUT.fullmatch(line)
-        if not output:
+        if not output or output[2] == "unknown connection":
             raise Refused("The XRandR output list was not recognized.")
-        if output[2] == "unknown connection":
-            raise Refused("An XRandR output has an unknown state.")
-        sections.append((output[1], (output[3] or "") if output[2] == "connected" else None, []))
+        sections.append((output[1], output[2] == "connected", output[3] or "", []))
 
-    connected = [section for section in sections if section[1] is not None]
+    connected = [section for section in sections if section[1]]
     if len(connected) != 1 or connected[0][0] != expected:
         raise Refused("Expected exactly the matching connected QXL output.")
-    _, geometry, rows = connected[0]
+    _, _, geometry, selected = connected[0]
     placement = AT_ORIGIN.fullmatch(geometry)
     desktop = Size(*(int(n) for n in header.groups()))
-    if not placement or Size(*(int(n) for n in placement.groups())) != desktop:
-        raise Refused("The QXL output is inactive, rotated, offset or scaled.")
+    if not placement or Size(int(placement[1]), int(placement[2])) != desktop:
+        raise Refused("The QXL output is inactive, rotated, offset, panned or scaled.")
+    active_xid = placement[3]
 
-    preferred = set()
+    crtcs = [(name, int(match[1])) for name, _, _, rows in sections for line in rows
+             if (match := CRTC.fullmatch(line))]
+    if len(crtcs) != 1 or crtcs[0][0] != expected:
+        raise Refused("Expected exactly one active XRandR CRTC.")
+    transforms = [index for index, line in enumerate(selected) if line.lstrip().startswith("Transform:")]
+    if len(transforms) != 1 or transforms[0] + 2 >= len(selected):
+        raise Refused("Could not verify the unscaled XRandR transform.")
+    s = transforms[0]
+    matrix = [MATRIX_ROW.fullmatch(selected[s].split(":", 1)[1]),
+              MATRIX_ROW.fullmatch(selected[s + 1]), MATRIX_ROW.fullmatch(selected[s + 2])]
+    if not all(matrix) or tuple(tuple(float(value) for value in row.groups()) for row in matrix) != (
+            (1, 0, 0), (0, 1, 0), (0, 0, 1)):
+        raise Refused("A non-identity or unknown XRandR transform is not supported.")
+
     active = []
-    for row in rows:
-        if not row:
-            continue
-        name, *rates = row
-        dim = DIMENSIONS.fullmatch(name)
-        marked = [rate for rate in rates if "*" in rate or "+" in rate]
-        if marked and not dim:
-            raise Refused("A current or preferred XRandR mode is not a plain size.")
-        if not marked:
-            continue
-        size = Size(*(int(n) for n in dim.groups()))
-        for refresh, flags in flagged_rates(rates):
-            if "+" in flags:
-                preferred.add(size)
-            if "*" in flags:
-                active.append((size, refresh))
-    if len(active) != 1 or active[0][0] != desktop:
-        raise Refused("Could not verify the active QXL mode.")
-    if len(preferred) > 1:
-        raise Refused("XRandR advertises more than one preferred size.")
-    hint = next(iter(preferred), None)
-    return Reading(expected, identity, desktop, active[0][1], hint if hint and hint.supported() else None)
+    preferred = []
+    for name, _, _, rows in sections:
+        for index, line in enumerate(rows):
+            m = MODE.fullmatch(line)
+            if not m:
+                if line.startswith("  ") and {"+preferred", "*current"}.intersection(line.split()):
+                    raise Refused("Could not parse a marked XRandR mode.")
+                continue
+            label, xid, flags = m[1], m[2], (m[3] or "").split()
+            current = "*current" in flags
+            preferred_here = name == expected and "+preferred" in flags
+            if current and (name != expected or xid != active_xid):
+                raise Refused("XRandR current-mode flags disagree with the active ID.")
+            if xid != active_xid and not preferred_here:
+                continue
+            if flags.count("*current") > 1 or flags.count("+preferred") > 1:
+                raise Refused("XRandR reported duplicate current or preferred flags.")
+            if xid == active_xid and name != expected and "+preferred" in flags:
+                raise Refused("XRandR lists the active mode as preferred on another output.")
+            dim = DIMENSIONS.fullmatch(label)
+            h = HORIZONTAL.fullmatch(rows[index + 1]) if index + 1 < len(rows) else None
+            v = VERTICAL.fullmatch(rows[index + 2]) if index + 2 < len(rows) else None
+            if not dim or not h or not v or int(xid, 16) == 0 or float(v[2]) <= 0:
+                raise Refused("Could not verify the XRandR mode ID, size or refresh rate.")
+            size = Size(int(h[1]), int(v[1]))
+            if size != Size(int(dim[1]), int(dim[2])):
+                raise Refused("XRandR mode dimensions disagree.")
+            timing = Timing(size, xid, v[2])
+            if xid == active_xid:
+                active.append(timing)
+            if preferred_here:
+                preferred.append(timing)
+
+    # XRandR prints modes removed from all output lists at the end with neither
+    # flag. Such a mode can still be active, but may never be a resize target.
+    if len(active) != 1 or active[0].size != desktop:
+        raise Refused("Could not cross-check the active QXL mode ID, size and refresh rate.")
+    if len({p.size for p in preferred}) > 1 or len({p.xid for p in preferred}) != len(preferred):
+        raise Refused("XRandR advertises ambiguous preferred modes.")
+    hint = preferred[0] if preferred and preferred[0].size.supported() else None
+    return Reading(expected, identity, crtcs[0][1], active[0], hint)
 
 
 class LocalXRandR:
@@ -184,23 +209,27 @@ class LocalXRandR:
 
     def read(self):
         name, identity = discover_qxl()
-        return parse_randr(self._run("--query"), name, identity)
+        return parse_randr(self._run("--verbose"), name, identity)
 
-    def apply(self, name, size):
-        if not VIRTUAL.fullmatch(name) or not size.supported():
+    def apply(self, name, timing):
+        if (not VIRTUAL.fullmatch(name) or not timing.size.supported()
+                or not re.fullmatch(XID, timing.xid) or int(timing.xid, 16) == 0):
             raise Refused("The selected QXL display or mode is outside the helper's limits.")
-        self._run("--output", name, "--mode", str(size))
+        self._run("--output", name, "--mode", timing.xid)
 
 
 def watch(read, apply, wait, tell):
     previous = read()
     pending = None
-    tell(f"Watching {previous.name}; current {previous.active}. Ctrl+C stops.")
+    tell(f"Watching {previous.name}; current {previous.active.size}. Ctrl+C stops.")
+
+    def display_key(state):
+        return state.name, state.identity, state.crtc
 
     def guard(state):
-        if (state.name, state.identity) != (previous.name, previous.identity):
+        if display_key(state) != display_key(previous):
             raise Refused("Display changed; nothing else was applied.")
-        if (state.active, state.refresh) != (previous.active, previous.refresh):
+        if state.active != previous.active:
             raise Refused("Active mode changed outside the helper; stop to preserve it.")
 
     while True:
@@ -208,10 +237,10 @@ def watch(read, apply, wait, tell):
         state = read()
         guard(state)
         target = state.preferred
-        if target is None or target == previous.preferred:
+        if target is None or (previous.preferred and target.size == previous.preferred.size):
             pending = None
             continue
-        if target == state.active:
+        if target.size == state.active.size:
             previous = state
             pending = None
             continue
@@ -226,15 +255,15 @@ def watch(read, apply, wait, tell):
         if checked != state:
             pending = None
             continue
-        if not target.supported():
+        if not target.size.supported():
             raise Refused("The requested size is outside the helper's limits.")
         apply(checked.name, target)
         observed = read()
-        if (observed.name, observed.identity) != (checked.name, checked.identity) or observed.active != target:
-            raise Refused("The requested size was not confirmed; no retry.")
-        tell(f"Applied {observed.active} to {observed.name}.")
+        if display_key(observed) != display_key(checked) or observed.active != target:
+            raise Refused("The requested mode ID, size and refresh were not confirmed; no retry.")
+        tell(f"Applied {observed.active.size} to {observed.name}.")
         # If the next preferred hint arrived while applying, don't swallow it.
-        previous = Reading(observed.name, observed.identity, observed.active, observed.refresh, target)
+        previous = Reading(observed.name, observed.identity, observed.crtc, observed.active, target)
         pending = None
 
 
@@ -251,8 +280,8 @@ def execute(argv=None, create_display=LocalXRandR):
                   lambda message: print(message, flush=True))
         else:
             state = display.read()
-            preferred = state.preferred or "unavailable or outside limits"
-            print(f"QXL {state.name}: active {state.active}, preferred {preferred}.")
+            preferred = state.preferred.size if state.preferred else "unavailable or outside limits"
+            print(f"QXL {state.name}: active {state.active.size}, preferred {preferred}.")
     except Refused as exc:
         print(f"QXL helper: {exc}", file=sys.stderr)
         return 1

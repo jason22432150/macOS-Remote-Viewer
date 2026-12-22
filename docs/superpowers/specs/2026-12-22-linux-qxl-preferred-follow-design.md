@@ -17,3 +17,7 @@ Watch begins without applying anything, even if active differs from preferred. A
 ## Verification
 
 Run parser, sysfs, guard and watch tests with real helper functions and synthetic RandR transitions; include Linux CLI rejection tests. Do not install/run the helper on a real guest without consent. Do not claim real-guest helper validation from the manual XRandR test.
+
+## Real-Kali follow-up: retained active timing
+
+Kali's list can drop the previous size-specific timing even while its CRTC still uses it. The helper now reads one coherent verbose snapshot. It checks the selected connector's unique active CRTC and identity transform, matches the active header's mode ID to one timing with the same screen/CRTC dimensions and a valid refresh, and accepts an unflagged globally retained active timing as a source of identity only. A target still has to be marked preferred under the selected output, pass dimensional bounds, remain stable, and preserve the observed active mode identity up to the final read. Apply the exact advertised XRandR mode ID; require mode ID, size and refresh to match on readback. This is needed for consecutive preferred updates, not permission to follow an unverified mode.
