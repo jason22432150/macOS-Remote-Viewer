@@ -10,6 +10,12 @@ extension UTType {
 @Observable
 final class AppModel {
     var welcomeError: SessionError?
+    var qxlPanel: QXLPanel?
+    private(set) var qxlSessions: [String: QXLBinding] = [:]
+    func openQXL(profile:ConnectionProfile, uuid:UUID, api:QXLManagement) {
+        qxlSessions[profile.sessionID] = QXLBinding(sessionID:profile.sessionID, vmUUID:uuid, api:api)
+        workspace.open(profile)
+    }
     let settings: AppSettings
     let workspace: SessionWorkspace
 
@@ -103,10 +109,12 @@ final class AppModel {
     }
 
     func closeSession() {
+        if let id = selectedSessionID { qxlSessions[id] = nil }
         workspace.closeSelected()
     }
 
     func closeSession(_ sessionID: String) {
+        qxlSessions[sessionID] = nil
         workspace.close(sessionID)
     }
 
