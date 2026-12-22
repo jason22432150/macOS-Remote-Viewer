@@ -2351,7 +2351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try await requireState("foreground-before-hide") { NSApp.isActive && main.isKeyWindow }
                 NSApp.hide(nil)
                 try await requireState("hide") { NSApp.isHidden }
-                _ = AppWindowPresenter.present(application:NSApp, keeping:main)
+                let revealed = AppWindowPresenter.present(application:NSApp, keeping:main)
+                guard revealed.keptWindow === main else {
+                    print("MRV_WINDOW_PROBE_FAILED step=retained-hidden-window candidateCount=\(revealed.windowCount) action=\(revealed.action)")
+                    throw SessionError.engineUnavailable
+                }
                 try await requireState("restore-hidden") { !NSApp.isHidden && main.isVisible }
                 print("MRV_PRESENTATION_REUSES_WORKSPACE_OK minimized=1 hidden=1")
                 // No live sessions or GPU work in this startup-only probe.
@@ -2519,17 +2523,29 @@ enum AppWindowPresenter {
     // SwiftUI/AppKit can temporarily detach the content tree during miniaturization.
     // Only the marker in the actual main scene is allowed to register a window.
     // A weak table does not extend a closed window's or its renderer's lifetime.
-    private static let workspaces = NSHashTable<NSWindow>.weakObjects()
+    @MainActor private final class WorkspaceRegistry: NSObject {
+        let windows = NSHashTable<NSWindow>.weakObjects()
+        override init() {
+            super.init()
+            NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
+                                                   name: NSWindow.willCloseNotification, object: nil)
+        }
+        @objc private func windowClosed(_ note: Notification) {
+            if let window = note.object as? NSWindow { windows.remove(window) }
+        }
+    }
+    private static let registry = WorkspaceRegistry()
+    private static var workspaces: NSHashTable<NSWindow> { registry.windows }
     static func recordWorkspace(_ window: NSWindow) {
         guard !(window is NSPanel), window.styleMask.contains(.titled), window.canBecomeMain else { return }
         workspaces.add(window)
     }
 
-    static func listedWindows(_ application: NSApplication) -> [NSWindow] {
+    static func listedWindows(_ application: NSApplication, restoringHidden: Bool = false) -> [NSWindow] {
         var windows = application.windows
         // A minimized workspace can be owned by the Dock and absent from the
         // application's ordered snapshot. Never resurrect a closed window.
-        for window in workspaces.allObjects where window.isMiniaturized &&
+        for window in workspaces.allObjects where (window.isMiniaturized || application.isHidden || restoringHidden) &&
             !windows.contains(where: { $0 === window }) {
             windows.append(window)
         }
@@ -2541,7 +2557,11 @@ enum AppWindowPresenter {
         application: NSApplication,
         keeping keptWindow: NSWindow?
     ) -> WindowPresentationOutcome {
-        let windows = listedWindows(application)
+        // A hidden application may expose no ordered/visible windows. Restoring
+        // visibility must not depend on finding an already-visible candidate.
+        let wasHidden = application.isHidden
+        if wasHidden { application.unhideWithoutActivation() }
+        let windows = listedWindows(application, restoringHidden: wasHidden)
         let candidates = windows.map(candidate(from:))
         let rememberedIndex = keptWindow.flatMap { kept in windows.firstIndex { $0 === kept } }
         let action = WindowPresentationPolicy.action(for: candidates, rememberedIndex: rememberedIndex)
@@ -2625,7 +2645,7 @@ enum AppWindowPresenter {
 
     private static func candidate(from window: NSWindow) -> WindowPresentationCandidate {
         WindowPresentationCandidate(
-            canBecomeMain: isWorkspaceWindow(window) && (window.canBecomeMain || window.isMiniaturized),
+            canBecomeMain: workspaces.contains(window) || (isWorkspaceWindow(window) && window.canBecomeMain),
             isVisible: window.isVisible,
             isMiniaturized: window.isMiniaturized,
             isPanel: window is NSPanel
@@ -2635,7 +2655,7 @@ enum AppWindowPresenter {
     }
 
     private static func activate(_ application: NSApplication) {
-        if application.isHidden { application.unhide(nil) }
+        if application.isHidden { application.unhideWithoutActivation() }
         guard !application.isActive else { return }
         // macOS 14+ activation is cooperative/asynchronous. Keep the existing
         // compatibility request as fallback for an explicit user open action.
