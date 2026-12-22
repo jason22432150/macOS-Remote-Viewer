@@ -34,5 +34,5 @@ version = "2.90.2"
 [gstreamer]
 source = "homebrew"
 formula = "gstreamer"
-version = "1.28.9"
+version = "1.28.10_2"
 note = "音訊功能第一版關閉，但仍需連結此依賴。"
