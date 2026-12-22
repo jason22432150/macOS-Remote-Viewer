@@ -29,10 +29,11 @@ if(!$entry){throw ("Known installed product lookup returned "+$registered.Count+
 $null=MsiProperty $entry 'InstallProperty' @('VersionString')
 $null=MsiProperty $entry 'InstallProperty' @('PackageCode')
 $null=MsiProperty $entry 'InstallProperty' @('Transforms')
-$null=@(MsiProperty $msi 'PatchesEx' @([string]$entry.ProductCode,'',4,15))
-$ids=@(MsiProperty $msi 'Features' @([string]$entry.ProductCode))
+$null=@(MsiProperty $msi 'PatchesEx' @([string]$code,'',4,15))
+if((MsiProperty $entry 'ProductCode' @()) -ne $code){throw 'Read-only MSI identity mismatch'}
+$ids=@(MsiProperty $msi 'Features' @([string]$code))
 if(!$ids.Count){throw 'Cannot enumerate published features of known installed product'}
-$null=MsiProperty $msi 'FeatureState' @([string]$entry.ProductCode,[string]$ids[0])
+$null=MsiProperty $msi 'FeatureState' @([string]$code,[string]$ids[0])
 $unknown='{748F37D7-F14D-49F1-8D7B-C42090A5C59C}'
 if(@(MsiProperty $msi 'ProductsEx' @($unknown,'S-1-1-0',7)).Count -ne 0){throw 'Unexpected synthetic product'}
 Write-Output 'MRV_WINDOWS_INSTALLER_REGISTRATION_READ_ONLY_OK'
