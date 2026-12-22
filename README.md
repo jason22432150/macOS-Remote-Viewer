@@ -4,9 +4,14 @@
 
 第一版範圍見 `macOS-PVE-Remote-Viewer-技術規劃.md`。目前完成階段 A／B 的專案骨架、Parser、session 狀態與 CocoaSpice 連線適配；剪貼簿走 SPICE vdagent。實機 PVE 連線仍待用新下載的 `.vv` 驗證。
 
-## 需求
+## 下載與目前狀態
 
-- Apple Silicon Mac、macOS 14 或更新版本（`@Observable` 需要 14；規劃原稿的 13 依此調整）
+- [v0.1.0-alpha.2](https://github.com/jason22432150/macOS-Remote-Viewer/releases/tag/v0.1.0-alpha.2) 是目前的 Apple Silicon ARM64 預發布安裝版，未經 Apple 公證。DMG 的最低 macOS 版本取決於該次建置及內嵌程式庫；Swift Core 的 macOS 14 基準不代表這份 DMG 支援 macOS 14。
+- [畫面尺寸問題 #1](https://github.com/jason22432150/macOS-Remote-Viewer/issues/1) 的修正仍在分支 `fix/issue-1-display-geometry`（`f3d54ea`，[CI #201](https://github.com/jason22432150/macOS-Remote-Viewer/actions/runs/48077473896)），**不包含在 Alpha 2**。真實 PVE 中「Guest 重開後卡在 64×64」和「先前 58 像素的高度差」仍需分開驗證。測試方式見 [PVE / macOS 實機回歸驗證](docs/runtime-validation.md)。
+
+## 開發環境需求
+
+- Apple Silicon Mac，需能執行下列 Xcode。Swift Core 的平台基準是 macOS 14（`@Observable`），不是完整 App 或安裝包的相容性承諾。
 - Xcode 27（完整 IDE，不是只有 Command Line Tools）
 - Homebrew 的 `spice-gtk`、`glib`、`gstreamer`（本機已可作為原型連結來源）
 - 一份**新下載**的 PVE `.vv`（票證會過期；請勿把真實連線檔提交到 git）
@@ -55,7 +60,7 @@ swift test
 
 ## 個人自用：優先使用精簡版
 
-本專案以 Apple Silicon Mac 和 PVE Guest 的個人使用為主要目標。維護者已決定準備首個公開預發布版 `v0.1.0-alpha.1`，優先採用精簡版；第三方散布審查及真實 Guest 驗收尚未完成，候選 DMG 仍不得作為公開 Release。Intel 與 Developer ID 公證不屬於本次 Alpha 目標。
+本專案以 Apple Silicon Mac 和 PVE Guest 的個人使用為主要目標。已發布的 Alpha 2 與 [第三方來源及建置證據候選](https://github.com/jason22432150/macOS-Remote-Viewer/releases/tag/v0.1.0-alpha.2-source-evidence) 分開提供；這不代表完整對應原始碼、散布審查或實機驗收已完成。個人建置產物不用於公開發布，Intel 不在目前 Alpha 支援範圍。
 
 使用完整 Xcode、Python 3.11+、已安裝的 Homebrew 建置工具（pkgconf、spice-gtk、glib、gstreamer、meson、ninja、gettext、gobject-introspection、vala）及 lockfile 內的版本。建置前先核對版本；若 Homebrew 已更新，腳本會停止而不是自動降級或改寫套件。
 
@@ -81,7 +86,7 @@ bash BuildSupport/build-personal.sh
 影響：寫入 `dist/` 與 `build/package/`，不修改 Homebrew 套件。  
 預期：出現 `dist/MacRemoteViewer-*-arm64.dmg`、`.sha256`；映像內有 App、「應用程式」捷徑與 `如何開啟.txt`。
 
-正式公開 Release 須待散布證據與驗收完成；不要把 `dist/` 或個人建置安裝檔提交進 git。首版準備流程見 [Alpha 發布清單](docs/alpha-release-preparation.md)。
+正式公開 Release 須待散布證據與驗收完成；不要把 `dist/` 或個人建置安裝檔提交進 git。首版歷史準備流程見 [Alpha 發布清單](docs/alpha-release-preparation.md)。
 
 對方打開 DMG 後：
 
