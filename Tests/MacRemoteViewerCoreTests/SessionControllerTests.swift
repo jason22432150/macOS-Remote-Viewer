@@ -497,7 +497,7 @@ final class SessionControllerTests: XCTestCase {
         let live = controller.connectionGeneration
         controller.updateViewportSize(CGSize(width:1280,height:800))
         XCTAssertEqual(controller.resolutionDelivery?.stage,.requested)
-        let first = try XCTUnwrap(engine.receipts.first)
+        let first = try XCTUnwrap(engine.resolutionReceipts.first)
         first(.init(outcome:.queued))
         XCTAssertEqual(controller.resolutionDelivery?.stage,.queued)
         XCTAssertNotEqual(controller.displaySize,.init(width:1280,height:800))
@@ -505,8 +505,8 @@ final class SessionControllerTests: XCTestCase {
         first(.init(outcome:.rejected))
         XCTAssertEqual(controller.resolutionDelivery?.stage,.requested)
         engine.delegate?.engineDidUpdateDisplay(RemoteFrame(width:1920,height:1080))
-        XCTAssertEqual(engine.receipts.count,2)
-        let second = try XCTUnwrap(engine.receipts.last)
+        XCTAssertEqual(engine.resolutionReceipts.count,2)
+        let second = try XCTUnwrap(engine.resolutionReceipts.last)
         second(.init(outcome:.queued))
         XCTAssertEqual(controller.resolutionDelivery?.stage,.guestReportedTarget)
         controller.cancel()
@@ -958,13 +958,6 @@ private final class MockEngine: SpiceEngineing {
     func requestResolution(_ size: CGSize) {
         requestedResolutions.append(size)
     }
-
-    var receipts: [@MainActor @Sendable (SpiceResolutionReceipt) -> Void] = []
-    func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void) {
-        requestResolution(size)
-        receipts.append(receipt)
-    }
-
 
     func setClipboardSharingEnabled(_ enabled: Bool) {}
 }
