@@ -114,3 +114,7 @@ claude mcp list
 要暫停請直接關掉 App 開關。要移除客戶端設定：Codex 用 `codex mcp remove mac_remote_viewer`；Claude Code 在原專案用 `claude mcp remove mac-remote-viewer --scope local`；Claude Desktop 或 Cursor 刪除 JSON 裡的 `mac-remote-viewer` 項再重開。不必刪除其他 MCP 或一般連線設定。
 
 **隱私**：只有本機 stdio 和同一 macOS 使用者的私有 Unix socket。App 沒有輸出帳密、主機/IP、票證、剪貼簿、截圖、原始日誌或 `.vv` 內容，也不把 MCP 快照寫進磁碟。不過 AI 客戶端可能把工具回覆傳給它使用的雲端模型；只在信任的客戶端／服務中啟用。
+
+### 解析度送出證據（診斷測試版）
+
+新版回覆 `delivery`，區分 `requested`（App 要求）、`waitingDisplay`（尚無畫面通道）、`queued`（Spice-GTK 已排入本機傳輸）、`rejected`（本機未排入）、`guestReportedTarget`（遠端回報同尺寸）。`queued` 不是遠端收件確認；即使客體手動切換到同尺寸，也可能出現 `guestReportedTarget`。可查看送出當下的 Agent 能力、monitor / display channel 編號和本機拒絕分類。兩個尺寸以及事件都不包含連線位址或票證。

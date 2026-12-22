@@ -33,6 +33,16 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case noGuestAgent
     case cannotAdjustResolution
     case guestDidNotApplyResolution
+    case resolutionDelivery
+    case resolutionLocalOnly
+    case resolutionWaitingDisplay
+    case resolutionQueued
+    case resolutionLocalRejected
+    case resolutionGuestReportedTarget
+    case resolutionMissingMain
+    case resolutionAgentAtDispatchDisconnected
+    case resolutionQueueRejected
+    case resolutionDeliveryUnconfirmed
     case clipboardUnavailable
     case ignoredFields
     case ignoredFieldCount
@@ -173,7 +183,7 @@ public enum L10n {
         .keyboardOff: "關閉",
         .keyboardModeHelp: "Windows／Linux：僅將 ⌘C、⌘V 轉為 Ctrl+C、Ctrl+V；macOS／關閉：原樣傳送。此設定不會開啟剪貼簿共享。",
         .resolutionDetails: "解析度診斷",
-        .resolutionRequest: "最近送出的尺寸",
+        .resolutionRequest: "最近要求的尺寸",
         .resolutionActual: "遠端回報尺寸",
         .agentDisconnected: "Guest Agent：未連線",
         .agentSupportsMonitors: "Guest Agent：已連線，支援調整解析度",
@@ -208,7 +218,17 @@ public enum L10n {
         .statusRemoteIP: "遠端 IP：%@",
         .noGuestAgent: "無 guest agent",
         .cannotAdjustResolution: "無法自動調整解析度",
-        .guestDidNotApplyResolution: "遠端未套用解析度",
+        .guestDidNotApplyResolution: "遠端未回報要求的解析度",
+        .resolutionDelivery: "送出狀態",
+        .resolutionLocalOnly: "App 已要求，尚無本機送出回報",
+        .resolutionWaitingDisplay: "等待 Display channel",
+        .resolutionQueued: "已排入本機 SPICE 佇列；不表示遠端已收到",
+        .resolutionLocalRejected: "本機沒有排入傳送佇列",
+        .resolutionGuestReportedTarget: "遠端已回報與目標相同的尺寸",
+        .resolutionMissingMain: "Main channel 尚未就緒",
+        .resolutionAgentAtDispatchDisconnected: "送出時 Guest Agent 未連線",
+        .resolutionQueueRejected: "Spice-GTK 拒絕排入佇列",
+        .resolutionDeliveryUnconfirmed: "解析度送出未確認",
         .clipboardUnavailable: "剪貼簿不可用",
         .ignoredFields: "忽略未支援欄位：%@",
         .ignoredFieldCount: "忽略 %@ 個未支援欄位",
@@ -347,7 +367,17 @@ public enum L10n {
         .statusRemoteIP: "Remote IP: %@",
         .noGuestAgent: "No guest agent",
         .cannotAdjustResolution: "Cannot resize guest display",
-        .guestDidNotApplyResolution: "Guest did not apply resolution",
+        .guestDidNotApplyResolution: "Guest did not report the requested size",
+        .resolutionDelivery: "Delivery status",
+        .resolutionLocalOnly: "Requested by App; no local dispatch receipt",
+        .resolutionWaitingDisplay: "Waiting for the display channel",
+        .resolutionQueued: "Queued by local SPICE; delivery to the guest is not confirmed",
+        .resolutionLocalRejected: "Not queued by local SPICE",
+        .resolutionGuestReportedTarget: "Guest reported the target size",
+        .resolutionMissingMain: "Main channel unavailable",
+        .resolutionAgentAtDispatchDisconnected: "Guest Agent disconnected at dispatch",
+        .resolutionQueueRejected: "Spice-GTK declined to queue",
+        .resolutionDeliveryUnconfirmed: "Resolution dispatch unconfirmed",
         .clipboardUnavailable: "Clipboard unavailable",
         .ignoredFields: "Ignoring unsupported fields: %@",
         .ignoredFieldCount: "Ignoring %@ unsupported fields",

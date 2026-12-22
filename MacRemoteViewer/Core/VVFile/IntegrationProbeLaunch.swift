@@ -9,6 +9,16 @@ public enum IntegrationProbeLaunch: Equatable, Sendable {
 
     public static let optInKey = "MRV_ENABLE_INTEGRATION_PROBES"
 
+    /// Shared by the process launch gate and the AppKit probe dispatcher.
+    public enum SpiceAgentScenario: String, Sendable {
+        case full, limited
+        case monitorFull = "monitor-full"
+        case monitorLimited = "monitor-limited"
+        case monitorResize = "monitor-resize-full"
+        case monitorResize1280 = "monitor-resize-1280-full"
+        case monitorStress = "monitor-stress-full"
+    }
+
     // Number of arguments following the single mode flag.
     private static let modes: [String: Int] = [
         "--startup-smoke-test": 0,
@@ -48,7 +58,7 @@ public enum IntegrationProbeLaunch: Equatable, Sendable {
             return .denied
         }
         if mode == "--loopback-spice-agent-probe",
-           !["full", "limited", "monitor-full", "monitor-limited", "monitor-resize-full", "monitor-stress-full"].contains(args[2]) {
+           SpiceAgentScenario(rawValue: args[2]) == nil {
             return .denied
         }
         return .allowed
