@@ -101,20 +101,9 @@ struct SessionToolbarView: View {
     private var language: AppLanguage { model.settings.language }
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            if controller.state == .connected, let instructions = mouseReleaseInstructions {
-                Label(instructions, systemImage: "keyboard")
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-            }
-        }
-        .navigationTitle(controller.profile?.title ?? "SPICE")
-        .background(.bar)
+        toolbar
+            .navigationTitle(controller.profile?.title ?? "SPICE")
+            .background(.bar)
     }
 
     private var mouseReleaseInstructions: String? {
@@ -126,7 +115,19 @@ struct SessionToolbarView: View {
     private var toolbar: some View {
         HStack {
             Button(L10n.string(.close, language: language)) { model.closeSession(controller.sessionID) }
-            Spacer()
+            if controller.state == .connected, let instructions = mouseReleaseInstructions {
+                Label(instructions, systemImage: "keyboard")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(instructions)
+                    .accessibilityLabel(Text(instructions))
+                    // Give up hint width before compressing the session controls.
+                    .layoutPriority(-1)
+            } else {
+                Spacer()
+            }
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
                 .disabled(controller.state != .connected)
             Button(L10n.string(controller.relativeMouseRequested ? .relativeMouseOff : .relativeMouseOn, language: language)) {
