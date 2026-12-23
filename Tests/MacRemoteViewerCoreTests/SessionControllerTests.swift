@@ -316,7 +316,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertTrue(files.removed.isEmpty)
     }
 
-    func testSuccessfulConnectDeletesMatchingSourceFile() throws {
+    func testConnectedAndRenderedDeletesMatchingSourceOnce() async throws {
         let files = MockFileAccessor()
         let url = URL(fileURLWithPath: "/tmp/example.vv")
         files.identities[url] = SourceFileIdentity(
@@ -352,12 +352,18 @@ final class SessionControllerTests: XCTestCase {
         controller.open(profile)
         engine.delegate?.engineDidConnect()
         XCTAssertEqual(controller.state, .connected)
+        XCTAssertTrue(files.removed.isEmpty, "transport success is not a rendered frame")
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 800, height: 600))
+        XCTAssertTrue(files.removed.isEmpty)
+        engine.delegate?.engineDidRenderFrame()
+        engine.delegate?.engineDidRenderFrame()
+        try await waitUntil { controller.cleanupResult == .deleted }
         XCTAssertEqual(controller.cleanupResult, .deleted)
         XCTAssertTrue(files.removed.contains(url.path))
         XCTAssertEqual(files.accessCount, 1)
     }
 
-    func testReplacedFileIsNotDeleted() throws {
+    func testReplacedFileIsNotDeleted() async throws {
         let files = MockFileAccessor()
         let original = SourceFileIdentity(path: "/tmp/example.vv", fileNumber: 1, volumeIdentifier: 1, size: 10, modificationTime: 1)
         files.identities[URL(fileURLWithPath: original.path)] = SourceFileIdentity(
@@ -372,6 +378,8 @@ final class SessionControllerTests: XCTestCase {
         let profile = try VVParser().parse(data: Data(Self.minimalVV().utf8), sourceIdentity: original)
         controller.open(profile)
         engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidRenderFrame()
+        try await waitUntil { controller.cleanupResult == .replacedFilePreserved }
         XCTAssertEqual(controller.cleanupResult, .replacedFilePreserved)
         XCTAssertTrue(files.removed.isEmpty)
     }
@@ -398,6 +406,7 @@ final class SessionControllerTests: XCTestCase {
         )
         controller.open(profile)
         engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidRenderFrame()
         XCTAssertEqual(controller.cleanupResult, .skipped)
         XCTAssertTrue(files.removed.isEmpty)
     }
@@ -424,8 +433,70 @@ final class SessionControllerTests: XCTestCase {
         )
         controller.open(profile)
         engine.delegate?.engineDidConnect()
+        engine.delegate?.engineDidRenderFrame()
         XCTAssertEqual(controller.cleanupResult, .skipped)
         XCTAssertTrue(files.removed.isEmpty)
+    }
+
+    private func waitUntil(_ check: () -> Bool, file: StaticString = #filePath,
+                           line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !check() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting for cleanup state", file: file, line: line)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func testStalledCleanupLeavesMainActorResponsiveAndCancellationPreservesFile() async throws {
+        let gate = MockFileAccessor.Gate()
+        let files = MockFileAccessor(gate: gate)
+        let engine = MockEngine()
+        let controller = SessionController(engine: engine, files: files)
+        let url = URL(fileURLWithPath: "/tmp/sample.vv")
+        let identity = SourceFileIdentity(path: url.path, fileNumber: 42, volumeIdentifier: 1,
+                                          size: 10, modificationTime: 1)
+        files.identities[url] = identity
+        controller.open(try VVParser().parse(data: Data(Self.minimalVV().utf8), sourceIdentity: identity))
+        // Frame may precede transport notification. Neither callback alone is enough.
+        engine.delegate?.engineDidRenderFrame()
+        XCTAssertEqual(files.accessCount, 0)
+        engine.delegate?.engineDidConnect()
+        defer { gate.release.signal() }
+        try await waitUntil { gate.entered.wait(timeout: .now()) == .success }
+        XCTAssertFalse(files.accessedOnMain)
+        XCTAssertEqual(controller.mcpObservation.phase, .connected)
+        XCTAssertEqual(controller.mcpObservation.firstFrame, .rendered)
+        engine.delegate?.engineDidUpdateDisplay(.init(width: 800, height: 600))
+        XCTAssertEqual(controller.displaySize?.width, 800)
+        // Replace the session while its old cleanup is inside a slow filesystem call.
+        controller.open(try VVParser().parse(data: Data(Self.minimalVV(deleteThisFile: false).utf8)))
+        XCTAssertEqual(controller.mcpObservation.phase, .connecting)
+        XCTAssertFalse(gate.timedOut)
+        gate.release.signal()
+        try await waitUntil { gate.finished.wait(timeout: .now()) == .success }
+        XCTAssertTrue(files.removed.isEmpty)
+        XCTAssertEqual(controller.cleanupResult, .skipped)
+        controller.cancel()
+    }
+
+    func testNoRenderedFrameRetainsFileAfterDisplayFailureOrDisconnect() throws {
+        for fail in [true, false] {
+            let files = MockFileAccessor(), engine = MockEngine()
+            let controller = SessionController(engine: engine, files: files)
+            let identity = SourceFileIdentity(path: "/tmp/no-frame.vv", fileNumber: 1,
+                                              volumeIdentifier: 1, size: 10, modificationTime: 1)
+            files.identities[URL(fileURLWithPath: identity.path)] = identity
+            controller.open(try VVParser().parse(data: Data(Self.minimalVV().utf8), sourceIdentity: identity))
+            engine.delegate?.engineDidConnect()
+            if fail { engine.delegate?.engineDidFail(.displayTimeout) }
+            else { engine.delegate?.engineDidDisconnect() }
+            engine.delegate?.engineDidRenderFrame()
+            XCTAssertEqual(files.accessCount, 0)
+            XCTAssertTrue(files.removed.isEmpty)
+        }
     }
 
     func testFailedConnectionKeepsSourceFile() throws {
@@ -968,9 +1039,29 @@ private final class ObservationFlag: @unchecked Sendable {
 }
 
 private final class MockFileAccessor: FileAccessing, @unchecked Sendable {
-    var identities: [URL: SourceFileIdentity] = [:]
-    var removed: [String] = []
-    var accessCount = 0
+    final class Gate: @unchecked Sendable {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var timeout = false
+        var timedOut: Bool { lock.withLock { timeout } }
+        func markTimeout() { lock.withLock { timeout = true } }
+    }
+    private let lock = NSLock()
+    private var entries: [URL: SourceFileIdentity] = [:]
+    private var deletedPaths: [String] = []
+    private var accesses = 0
+    private var mainAccess = false
+    private let gate: Gate?
+    init(gate: Gate? = nil) { self.gate = gate }
+    var identities: [URL: SourceFileIdentity] {
+        get { lock.withLock { entries } }
+        set { lock.withLock { entries = newValue } }
+    }
+    var removed: [String] { lock.withLock { deletedPaths } }
+    var accessCount: Int { lock.withLock { accesses } }
+    var accessedOnMain: Bool { lock.withLock { mainAccess } }
 
     func read(from url: URL) throws -> Data { Data() }
 
@@ -982,12 +1073,16 @@ private final class MockFileAccessor: FileAccessing, @unchecked Sendable {
     }
 
     func removeItem(at url: URL) throws {
-        removed.append(url.path)
+        lock.withLock { deletedPaths.append(url.path) }
     }
 
     func startAccessing(_ url: URL) -> Bool {
-        accessCount += 1
+        lock.withLock { accesses += 1; mainAccess = Thread.isMainThread }
+        if let gate {
+            gate.entered.signal()
+            if gate.release.wait(timeout: .now() + 4) == .timedOut { gate.markTimeout() }
+        }
         return true
     }
-    func stopAccessing(_ url: URL) {}
+    func stopAccessing(_ url: URL) { gate?.finished.signal() }
 }

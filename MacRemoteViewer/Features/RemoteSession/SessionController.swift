@@ -2,6 +2,14 @@ import CoreGraphics
 import Foundation
 import Observation
 
+/// Cheap generation-specific cancellation, never hold this lock across I/O.
+private final class CleanupLease: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    var active: Bool { lock.withLock { !cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+}
+
 /// 每個工作階段的狀態、取消、channel 事件與清理順序。
 @MainActor
 @Observable
@@ -49,7 +57,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     nonisolated public var id: String { sessionID }
     public private(set) var state: SessionState = .idle
     public private(set) var profile: SessionPresentationProfile?
-    // Retained only until successful connection, cancellation or failure.
+    // Keep the identity, not a credential-bearing profile, until the first presented frame.
     @ObservationIgnored private var pendingSourceIdentity: SourceFileIdentity?
     public private(set) var agent: AgentCapabilities = AgentCapabilities()
     public private(set) var displaySize: RemoteFrame?
@@ -80,6 +88,9 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     private let resolutionRetryDelay: Duration
     private let resolutionRetryLimit: Int
     /// 內部同步狀態不可被 SwiftUI 追蹤；layout／`updateNSView` 期間 willSet 會讓 AppKit SIGTRAP。
+    // Do not fill an unbounded queue/pool when a file provider stops responding.
+    private static let cleanupSlots = DispatchSemaphore(value: 4)
+    @ObservationIgnored private var cleanupLease: CleanupLease?
     @ObservationIgnored private var didCleanupSource = false
     @ObservationIgnored private var pendingViewportSize: CGSize?
     // Diagnostic history only; never drives retry or layout decisions.
@@ -159,7 +170,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
 
     public func cancel() {
         connectionGeneration = UUID()
-        pendingSourceIdentity = nil
+        invalidateCleanup()
         resetResolutionSync()
         switch state {
         case .idle, .disconnected, .failed:
@@ -299,13 +310,13 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         diagnostics.info("connected")
         scheduleDisplayTimeoutIfNeeded()
         scheduleFirstFrameWarningIfNeeded()
-        deleteSourceFileIfNeeded()
+        scheduleSourceCleanupIfReady()
         flushResolutionIfNeeded()
     }
 
     public func engineDidDisconnect() {
         guard state == .connecting || state == .connected else { return }
-        pendingSourceIdentity = nil
+        invalidateCleanup()
         resolutionTask?.cancel()
         resolutionTask = nil
         resolutionRetryTask?.cancel()
@@ -391,6 +402,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
             firstFrameMilliseconds = milliseconds
             diagnostics.info("first-frame-rendered-ms \(milliseconds)")
         }
+        scheduleSourceCleanupIfReady()
     }
 
     private func resetFrameObservation() {
@@ -455,7 +467,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     }
 
     private func fail(_ error: SessionError) {
-        pendingSourceIdentity = nil
+        invalidateCleanup()
         resetResolutionSync()
         state = .failed(error.sanitizedForRetention)
         agent = AgentCapabilities()
@@ -591,13 +603,42 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         guestDidNotApplyResolution = false
     }
 
-    private func deleteSourceFileIfNeeded() {
-        guard !didCleanupSource else { return }
-        didCleanupSource = true
-        let identity = pendingSourceIdentity
+    private func invalidateCleanup() {
+        cleanupLease?.cancel()
+        cleanupLease = nil
         pendingSourceIdentity = nil
-        cleanupResult = cleanup.deleteIfNeeded(sourceIdentity: identity, files: files)
-        switch cleanupResult {
+    }
+
+    private func scheduleSourceCleanupIfReady() {
+        guard state == .connected, hasRenderedFrame, !didCleanupSource,
+              let identity = pendingSourceIdentity else { return }
+        didCleanupSource = true
+        pendingSourceIdentity = nil
+        guard cleanup.deleteAfterSuccessfulConnect else { return }
+        let slots = Self.cleanupSlots
+        guard slots.wait(timeout: .now()) == .success else {
+            diagnostics.info("source-file-retained-busy")
+            return
+        }
+        let lease = CleanupLease()
+        cleanupLease = lease
+        let generation = connectionGeneration
+        DispatchQueue.global(qos: .utility).async { [weak self, files, cleanup] in
+            defer { slots.signal() }
+            let result = cleanup.deleteIfNeeded(sourceIdentity: identity, files: files,
+                                                shouldContinue: { lease.active })
+            Task { @MainActor [weak self] in
+                guard let self, self.connectionGeneration == generation,
+                      self.cleanupLease === lease, lease.active else { return }
+                self.cleanupLease = nil
+                self.recordCleanup(result)
+            }
+        }
+    }
+
+    private func recordCleanup(_ result: SourceCleanupResult) {
+        cleanupResult = result
+        switch result {
         case .permissionDenied:
             diagnostics.info("source-file-retained-permission")
         case .replacedFilePreserved:
