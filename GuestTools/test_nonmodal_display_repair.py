@@ -25,6 +25,21 @@ class NonmodalDisplayRepair(unittest.TestCase):
         self.assertIn("NSPanel", self.all_app)
         self.assertIn("NSHostingView", self.all_app)
 
+    def test_packaged_probe_exercises_same_utility_as_production(self):
+        # The fixture must use the real presentation path so future changes
+        # cannot leave a second, obsolete view initializer in the app target.
+        for path in APP.glob("*.swift"):
+            if path.name != "RepairUtility.swift":
+                self.assertNotIn("QXLInstallSheet(", path.read_text(), path.name)
+        probe_source = (APP / "MacRemoteViewerApp.swift").read_text()
+        probe = probe_source.split("private func runDisplayRepairProbe()", 1)[1]
+        probe = probe.split("func applicationDidFinishLaunching", 1)[0]
+        for evidence in ("RepairUtility(", "utility.show()", "utility.hide()",
+                         "utility.dispose()", "NSApp.modalWindow == nil",
+                         "DisplayRepairAssets.payload()", "DisplayRepairAssets.archive(",
+                         "MRV_DISPLAY_REPAIR_APP_OK local-only bundled-kits=2"):
+            self.assertIn(evidence, probe)
+
     def test_repair_has_no_blocking_manual_or_confirmation_dialog(self):
         # Explicit confirmation remains required, but it must be presented
         # inside the independent repair utility, not as an AppKit/SwiftUI modal.

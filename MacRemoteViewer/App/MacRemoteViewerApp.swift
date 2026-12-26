@@ -192,12 +192,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func runDisplayRepairProbe() {
+        // Use the same AppKit window and hosted repair view as the toolbar.
+        // The unbound fixture has no PVE authority; never call a guest API.
         let panel = QXLPanel(binding:nil,sessionID:"unmanaged-display-repair-fixture")
-        let host = NSHostingView(rootView: QXLInstallSheet(panel:panel).environment(model))
-        let fitting = host.fittingSize
-        host.frame = NSRect(origin:.zero,size:fitting)
+        let utility = RepairUtility(panel: panel, model: model, owner: nil)
+        let window = utility.window
+        utility.show()
+        guard let host = window.contentView else {
+            print("MRV_DISPLAY_REPAIR_APP_FAILED"); Darwin.exit(1)
+        }
         host.layoutSubtreeIfNeeded()
-        guard fitting.width >= 500, fitting.height > 100, (try? DisplayRepairAssets.payload()) != nil,
+        let laidOut = host.bounds.size
+        // The old sheet's minimum 560pt width is intentionally replaced by
+        // the real utility's compact 450pt initial layout. Test the actual
+        // hosting geometry, not a detached view's intrinsic size.
+        let presented = window.isVisible && window.parent == nil
+            && window.sheetParent == nil && window.attachedSheet == nil
+            && NSApp.modalWindow == nil && laidOut.width >= 450
+            && laidOut.height >= 320 && utility.job.phase == nil
+        utility.hide()
+        let hidden = !window.isVisible && window.contentView === host
+            && utility.job.phase == nil && utility.job.task == nil
+        utility.show()
+        let reopened = window.isVisible && window.contentView === host
+        utility.dispose()
+        let disposed = !window.isVisible && window.contentView == nil
+        guard presented, hidden, reopened, disposed, (try? DisplayRepairAssets.payload()) != nil,
               [DisplayRepairPlatform.windows,.linuxQXL].allSatisfy({ platform in
                   guard let url = DisplayRepairAssets.archive(platform), let data = try? Data(contentsOf:url),
                         data.count < 1_000_000 else { return false }
