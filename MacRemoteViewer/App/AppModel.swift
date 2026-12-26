@@ -10,11 +10,41 @@ extension UTType {
 @Observable
 final class AppModel {
     var welcomeError: SessionError?
-    var qxlPanel: QXLPanel?
+    @ObservationIgnored weak var repairOwner: NSWindow?
+    private(set) var repairUtilities: [String?: RepairUtility] = [:]
+
+    func showRepair(for id: String? = nil) {
+        if let id, !sessions.contains(where: { $0.sessionID == id }) { return }
+        let bound = id.flatMap { qxlSessions[$0] }
+        // Retain the bound utility across a disconnect so the last result
+        // remains inspectable. Write buttons separately require an active match.
+        let binding = bound.flatMap { candidate in
+            sessions.contains { $0.sessionID == id && $0.connectionGeneration == candidate.generation }
+                ? candidate : nil
+        }
+        if let existing = repairUtilities[id], existing.generation == binding?.generation {
+            existing.show()
+            return
+        }
+        repairUtilities.removeValue(forKey: id)?.dispose()
+        let utility = RepairUtility(panel: QXLPanel(binding: binding, sessionID: id),
+                                    model: self, owner: repairOwner)
+        repairUtilities[id] = utility
+        utility.show()
+    }
+    func closeRepairUtilities() {
+        for utility in repairUtilities.values { utility.dispose() }
+        repairUtilities.removeAll()
+    }
     private(set) var qxlSessions: [String: QXLBinding] = [:]
-    func openQXL(profile:ConnectionProfile, uuid:UUID, platform:DisplayRepairPlatform, api:QXLManagement) {
-        workspace.open(profile)
-        guard let session, session.sessionID == profile.sessionID else { return }
+    private func invalidateRepairSelection() {
+        if let id = selectedSessionID { repairUtilities[id]?.job.invalidateAuthority() }
+    }
+    func openQXL(profile:ConnectionProfile, uuid:UUID, platform:DisplayRepairPlatform,
+                 api:QXLManagement, selectNewTab: Bool) {
+        if selectNewTab { invalidateRepairSelection(); mcpActions.contextWillChange() }
+        workspace.open([profile], selecting: selectNewTab)
+        guard let session = sessions.first(where: { $0.sessionID == profile.sessionID }) else { return }
         qxlSessions[profile.sessionID] = QXLBinding(sessionID:profile.sessionID,
             generation:session.connectionGeneration,vmUUID:uuid,platform:platform,api:api)
     }
@@ -85,7 +115,7 @@ final class AppModel {
                 return (profiles, lastError)
             }.value
             guard let self else { return }
-            if !result.0.isEmpty { self.mcpActions.contextWillChange() }
+            if !result.0.isEmpty { self.invalidateRepairSelection(); self.mcpActions.contextWillChange() }
             self.workspace.open(result.0)
             self.publishMCPSnapshot()
             self.welcomeError = result.1
@@ -114,18 +144,25 @@ final class AppModel {
     }
 
     func selectSession(_ sessionID: String) {
-        if workspace.selectedSessionID != sessionID { mcpActions.contextWillChange() }
+        if workspace.selectedSessionID != sessionID, sessions.contains(where: { $0.sessionID == sessionID }) {
+            invalidateRepairSelection()
+            mcpActions.contextWillChange()
+        }
         workspace.select(sessionID)
     }
 
     func closeSession() {
-        if let id = selectedSessionID { qxlSessions[id] = nil }
+        if let id = selectedSessionID {
+            repairUtilities.removeValue(forKey: id)?.dispose()
+            qxlSessions[id] = nil
+        }
         mcpActions.contextWillChange()
         workspace.closeSelected()
         publishMCPSnapshot()
     }
 
     func closeSession(_ sessionID: String) {
+        repairUtilities.removeValue(forKey: sessionID)?.dispose()
         qxlSessions[sessionID] = nil
         if workspace.selectedSessionID == sessionID { mcpActions.contextWillChange() }
         workspace.close(sessionID)

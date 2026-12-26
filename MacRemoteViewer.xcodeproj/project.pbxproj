@@ -20,6 +20,7 @@
 		B00000000000DAD7ABF1F71C /* QXLManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000F19D27536211 /* QXLManagement.swift */; };
 		B000000000002D5730F8B208 /* QXLInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000090F1C238ACB7 /* QXLInstall.swift */; };
 		B000000000001FFAA1709F98 /* QXLInstallSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B000000000002E0DDC4C0205 /* QXLInstallSheet.swift */; };
+		B000000000006A9392A1E87E /* RepairUtility.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000084E07D1FF1C3 /* RepairUtility.swift */; };
 		B00000000000BE34AF3DB545 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B000000000005C73E136ACA2 /* ContentView.swift */; };
 		B00000000000D5AE090D5720 /* RemoteSessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B000000000005CC2858653F5 /* RemoteSessionView.swift */; };
 		B000000000009C2813DE458B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000967EA644DA22 /* SettingsView.swift */; };
@@ -74,6 +75,7 @@
 		B00000000000F19D27536211 /* QXLManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Connection/QXLManagement.swift"; sourceTree = "<group>"; };
 		B0000000000090F1C238ACB7 /* QXLInstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Connection/QXLInstall.swift"; sourceTree = "<group>"; };
 		B000000000002E0DDC4C0205 /* QXLInstallSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/QXLInstallSheet.swift"; sourceTree = "<group>"; };
+		B0000000000084E07D1FF1C3 /* RepairUtility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/RepairUtility.swift"; sourceTree = "<group>"; };
 		B000000000005C73E136ACA2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ContentView.swift"; sourceTree = "<group>"; };
 		B000000000005CC2858653F5 /* RemoteSessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/RemoteSessionView.swift"; sourceTree = "<group>"; };
 		B00000000000967EA644DA22 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/SettingsView.swift"; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 				B00000000000F19D27536211 /* QXLManagement.swift */,
 				B0000000000090F1C238ACB7 /* QXLInstall.swift */,
 				B000000000002E0DDC4C0205 /* QXLInstallSheet.swift */,
+				B0000000000084E07D1FF1C3 /* RepairUtility.swift */,
 				BC7C22D15066E15B00C71009 /* MCPSetupGuideView.swift */,
 				BC7C22D15066E15B00C71008 /* MCPSetupGuide.swift */,
 				BC7C22D15066E15B00C71006 /* MCPActionCoordinator.swift */,
@@ -293,6 +296,7 @@
 				B00000000000DAD7ABF1F71C /* QXLManagement.swift in Sources */,
 				B000000000002D5730F8B208 /* QXLInstall.swift in Sources */,
 				B000000000001FFAA1709F98 /* QXLInstallSheet.swift in Sources */,
+				B000000000006A9392A1E87E /* RepairUtility.swift in Sources */,
 				BC7C22D15066E15B00C72009 /* MCPSetupGuideView.swift in Sources */,
 				BC7C22D15066E15B00C72008 /* MCPSetupGuide.swift in Sources */,
 				BC7C22D15066E15B00C72006 /* MCPActionCoordinator.swift in Sources */,

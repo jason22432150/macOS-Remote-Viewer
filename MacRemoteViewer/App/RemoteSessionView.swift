@@ -134,10 +134,14 @@ struct SessionToolbarView: View {
             }
             let repairTitle = language == .zhHant ? "遠端顯示修復" : "Remote Display Repair"
             Button {
-                let binding = model.qxlSessions[controller.sessionID]
-                model.qxlPanel = QXLPanel(binding:binding?.isCurrent(in:model) == true ? binding : nil,
-                                          sessionID:controller.sessionID)
-            } label: { Image(systemName:"wrench.and.screwdriver") }
+                model.showRepair(for: controller.sessionID)
+            } label: {
+                if let job = model.repairUtilities[controller.sessionID]?.job, job.phase != nil {
+                    Label(language == .zhHant ? "修復處理中…" : "Repair in progress…", systemImage: "clock")
+                } else {
+                    Image(systemName: "wrench.and.screwdriver")
+                }
+            }
             .help(repairTitle)
             .accessibilityLabel(Text(repairTitle))
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }

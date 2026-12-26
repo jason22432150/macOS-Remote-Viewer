@@ -52,7 +52,7 @@ struct MacRemoteViewerApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
                 Button(appDelegate.model.settings.language == .zhHant ? "PVE 遠端顯示修復管理連線…" : "PVE display repair managed session…") {
-                    appDelegate.model.qxlPanel = QXLPanel(binding:nil)
+                    appDelegate.model.showRepair()
                 }
             }
             CommandMenu(L10n.string(.menuSession, language: appDelegate.model.settings.language)) {
@@ -2404,6 +2404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.closeRepairUtilities()
         model.stopMCPDiagnostics()
         windowPresentationTask?.cancel()
         removePortableRegistry()
@@ -2435,6 +2436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func workspaceAttached(_ window: NSWindow) {
+        model.repairOwner = window
         // Marker insertions also happen during ordinary layout. Never activate for those.
         guard launchFinished, documentPending, AppWindowPresenter.isWorkspaceWindow(window) else { return }
         presentMainWindowWhenReady()
