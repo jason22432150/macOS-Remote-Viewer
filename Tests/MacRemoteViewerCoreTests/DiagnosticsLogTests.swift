@@ -2,6 +2,29 @@ import XCTest
 @testable import MacRemoteViewerCore
 
 final class DiagnosticsLogTests: XCTestCase {
+    func testPointerTraceIsBoundedAndAllowsOnlyKnownStages() {
+        let writer = MemoryFileLogWriter()
+        let sink = FileLogSink(enabled: true, writer: writer)
+        let log = DiagnosticsLog(sessionID: UUID().uuidString, fileLog: sink)
+        var budget = PointerDiagnosticBudget()
+        for _ in 0..<100 {
+            if budget.record(.canvasDown) { log.info(PointerDiagnosticStage.canvasDown.message) }
+            if budget.record(.nativeClientDown) { log.info(PointerDiagnosticStage.nativeClientDown.message) }
+        }
+        XCTAssertEqual(writer.lines.count, 8)
+        XCTAssertEqual(writer.lines.filter { $0.contains("pointer-diagnostic canvas-down") }.count, 4)
+        XCTAssertEqual(writer.lines.filter { $0.contains("pointer-diagnostic native-client-down") }.count, 4)
+        XCTAssertFalse(budget.record(.canvasDown))
+        budget = PointerDiagnosticBudget()
+        XCTAssertTrue(budget.record(.canvasDown))
+        XCTAssertEqual(DiagnosticLogPolicy.message("pointer-diagnostic canvas-down 100x200"), "<redacted>")
+        XCTAssertEqual(DiagnosticLogPolicy.message("pointer-diagnostic secret"), "<redacted>")
+        XCTAssertEqual(DiagnosticLogPolicy.message("pointer-diagnostic canvas-down\n"), "<redacted>")
+        for stage in PointerDiagnosticStage.allCases {
+            XCTAssertEqual(DiagnosticLogPolicy.message(stage.message), stage.message)
+        }
+    }
+
     func testGenericErrorAndStateDescriptionsDoNotExposePayloads() {
         let secret = "synthetic-private-value"
         let cases: [(SessionError, String)] = [
