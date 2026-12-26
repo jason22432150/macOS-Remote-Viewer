@@ -27,16 +27,18 @@ public final class SessionWorkspace {
         open([profile])
     }
 
-    public func open(_ profiles: [ConnectionProfile]) {
+    public func open(_ profiles: [ConnectionProfile], selecting: Bool = true) {
         guard !profiles.isEmpty else { return }
         let previous = selectedSession
-        previous?.setClipboardSharingEnabled(false)
+        let shouldSelect = selecting || previous == nil
+        if shouldSelect { previous?.setClipboardSharingEnabled(false) }
         for profile in profiles {
             let controller = makeSession(profile)
             controller.setClipboardSharingEnabled(false)
             controller.open(profile)
             sessions.append(controller)
         }
+        guard shouldSelect else { return }
         if previous?.sessionID != sessions.last?.sessionID {
             previous?.releaseKeys()
         }

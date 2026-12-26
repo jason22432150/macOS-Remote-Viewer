@@ -64,6 +64,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
     public private(set) var cleanupResult: SourceCleanupResult = .skipped
 
     public let diagnostics: DiagnosticsLog
+    @ObservationIgnored private var pointerDiagnosticBudget = PointerDiagnosticBudget()
     /// 設定頁會讀取；必須保持 observable。內部 viewport 同步欄位則忽略，避免 layout 期間 willSet。
     public private(set) var resolutionPreference: GuestResolutionPreference
     /// 已送出 monitors config，但 guest 桌面解析度沒有跟上（常見於 Kali／XFCE）。
@@ -123,6 +124,7 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
 
     public func open(_ profile: ConnectionProfile) {
         cancel()
+        pointerDiagnosticBudget = PointerDiagnosticBudget()
         mcpID = UUID()
         mcpManualRetry = nil
         self.profile = SessionPresentationProfile(profile)
@@ -187,8 +189,18 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         engine.requestRelativeMouseMode(enabled)
     }
 
+    public func engineDidObservePointer(_ stage: PointerDiagnosticStage) {
+        guard pointerDiagnosticBudget.record(stage) else { return }
+        diagnostics.info(stage.message)
+    }
+
     public func sendMouse(_ event: MouseEvent) {
-        guard state == .connected else { return }
+        let transition = event.kind == .down || event.kind == .up
+        guard state == .connected else {
+            if transition { engineDidObservePointer(.controllerBlocked) }
+            return
+        }
+        if transition { engineDidObservePointer(.controllerForwarded) }
         engine.sendMouse(event)
     }
 

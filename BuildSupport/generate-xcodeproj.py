@@ -23,6 +23,7 @@ SWIFT = [
     "Core/Diagnostics/MCPActionSocket.swift",
     "App/ContentView.swift",
     "App/QXLInstallSheet.swift",
+    "App/RepairUtility.swift",
     "App/RemoteSessionView.swift",
     "App/SettingsView.swift",
     "Core/Connection/SessionError.swift",
