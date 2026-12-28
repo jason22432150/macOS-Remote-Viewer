@@ -21,6 +21,26 @@ class FileTransferContract(unittest.TestCase):
         self.assertLess(workspace.index("transferOverlay"),
                         workspace.index("SessionStatusBar(controller:"))
         self.assertIn(".allowsHitTesting(false)", src)
+    def test_collapsed_transfer_preserves_rate_and_does_not_cancel(self):
+        src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
+        overlay = src.split("private var transferOverlay:", 1)[1].split(
+            "private var transferCardBackground:", 1)[0]
+        self.assertIn("if transferCollapsed", overlay)
+        self.assertIn("compactTransferBar", overlay)
+        self.assertNotIn(".frame(width: 360)", overlay.split("if transferCollapsed", 1)[1].split("else", 1)[0])
+        collapsed = src.split("private var compactTransferBar:", 1)[1].split(
+            "private var transferBar:", 1)[0]
+        self.assertIn("fileTransfer.fraction", collapsed)
+        self.assertIn("transferRateLabel", collapsed)
+        self.assertIn("TimelineView(.periodic", collapsed)
+        self.assertIn(".allowsHitTesting(false)", collapsed)
+        self.assertIn(".fixedSize(horizontal: true", collapsed)
+        self.assertIn("transferDisclosureButton", collapsed)
+        action = src.split("private var transferDisclosureButton:", 1)[1].split(
+            "private var compactTransferBar:", 1)[0]
+        self.assertIn("transferCollapsed.toggle()", action)
+        self.assertNotIn("fileTransfer.cancel()", action)
+        self.assertNotIn("fileTransfer.clear()", action)
     def test_drop_routes_connection_files_separately(self):
         src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
         self.assertIn("FileDropPolicy.classify", src)

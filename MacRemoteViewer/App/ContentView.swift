@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var fileTransfer = FileTransferJob()
     @State private var dropError: String?
     @State private var loadingDrop = false
+    @State private var transferCollapsed = false
     private var zh: Bool { model.settings.language == .zhHant }
 
     var body: some View {
@@ -112,10 +113,16 @@ struct ContentView: View {
                     }
                     .padding(10)
                     .background { transferCardBackground }
+                    .frame(width: 360)
                 }
-                if fileTransfer.phase != .idle { transferBar }
+                if fileTransfer.phase != .idle {
+                    if transferCollapsed {
+                        compactTransferBar
+                    } else {
+                        transferBar.frame(width: 360)
+                    }
+                }
             }
-            .frame(width: 360)
             .padding(10)
         }
     }
@@ -127,6 +134,61 @@ struct ContentView: View {
             .fill(.regularMaterial)
             .shadow(radius: 3)
             .allowsHitTesting(false)
+    }
+
+    private var transferDisclosureButton: some View {
+        Button {
+            transferCollapsed.toggle()
+        } label: {
+            Image(systemName: transferCollapsed ? "chevron.up" : "chevron.down")
+                .font(.caption.weight(.semibold))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(transferCollapsed ? (zh ? "展開傳輸資訊" : "Expand transfer details")
+                                : (zh ? "收合傳輸資訊" : "Minimize transfer details"))
+        .accessibilityLabel(Text(transferCollapsed ? (zh ? "展開傳輸資訊" : "Expand transfer details")
+                                                   : (zh ? "收合傳輸資訊" : "Minimize transfer details")))
+    }
+
+    // A compact, intrinsic-width strip; only the expand control receives input.
+    // The job itself keeps running independently of which presentation is shown.
+    private var compactTransferBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.doc")
+                switch fileTransfer.phase {
+                case .preparing:
+                    Text(zh ? "準備中" : "Preparing")
+                case .sending:
+                    Text("\(Int(fileTransfer.fraction * 100))%")
+                        .monospacedDigit()
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(transferRateLabel)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                case .cancelling:
+                    Text(zh ? "取消中" : "Cancelling")
+                case .succeeded:
+                    Text(zh ? "已完成" : "Completed").foregroundStyle(.green)
+                case .failed:
+                    Text(zh ? "失敗" : "Failed").foregroundStyle(.red)
+                case .cancelled:
+                    Text(zh ? "已取消" : "Cancelled")
+                case .idle: EmptyView()
+                }
+            }
+            .font(.caption)
+            .allowsHitTesting(false)
+            transferDisclosureButton
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background { transferCardBackground }
     }
 
     private var transferBar: some View {
@@ -178,6 +240,7 @@ struct ContentView: View {
             } else {
                 Button(zh ? "關閉" : "Close") { fileTransfer.clear() }
             }
+            transferDisclosureButton
         }
         .padding(10)
         .background { transferCardBackground }
