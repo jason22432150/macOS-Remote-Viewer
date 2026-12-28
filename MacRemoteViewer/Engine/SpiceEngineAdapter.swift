@@ -10,6 +10,8 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     weak var delegate: SpiceEngineDelegate?
 
     private var connection: CSConnection?
+    private var activeFileTransfer: MRVFileTransfer?
+    private var fileTransferGeneration = UUID()
     // No native object or credential is retained for this integration assertion.
     private(set) var lastNativeCredentialCleanupSucceeded: Bool?
     private var input: CSInput?
@@ -96,6 +98,9 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     }
 
     func disconnect() {
+        activeFileTransfer?.cancel()
+        activeFileTransfer = nil
+        fileTransferGeneration = UUID()
         releaseKeys()
         spicePasteboard.stopPolling()
         connection?.session.pve_setClipboardDelegate(nil, enabled: false)
@@ -117,8 +122,32 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
         pendingResolution = nil
     }
 
+    func transferFiles(_ urls: [URL], progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void,
+                       completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)? {
+        guard activeFileTransfer == nil, let connection else { return nil }
+        let generation = UUID()
+        fileTransferGeneration = generation
+        guard let token = connection.session.pve_sendFiles(urls, progress: { sent, total in
+            Task { @MainActor in progress(sent, total) }
+        }, completion: { [weak self] result in
+            Task { @MainActor in
+                if self?.fileTransferGeneration == generation { self?.activeFileTransfer = nil }
+                completion(result)
+            }
+        }) else { return nil }
+        activeFileTransfer = token
+        return { token.cancel() }
+    }
+
     func sendMouse(_ event: MouseEvent) {
-        guard let input else { return }
+        let transition = event.kind == .down || event.kind == .up
+        guard let input else {
+            if transition { delegate?.engineDidObservePointer(.inputMissing) }
+            return
+        }
+        // Native CocoaSpice suppresses events when disableInputs is set.
+        // Observe only; do not change its suppression or delivery behaviour.
+        if transition && input.disableInputs { delegate?.engineDidObservePointer(.inputDisabled) }
         switch event.kind {
         case .move:
             let mask = CSInputButton(rawValue: UInt(pressedMouseMask))
@@ -134,12 +163,21 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
         case .down, .up:
             // 只能送剛變化的那一顆 bit；複合 mask 當 button id 時 SPICE 會解成無效值。
             let button = CSInputButton(rawValue: UInt(event.button))
-            guard !button.isEmpty else { return }
+            guard !button.isEmpty else {
+                delegate?.engineDidObservePointer(.invalidButton)
+                return
+            }
             if event.kind == .down {
-                guard pressedMouseMask & event.button == 0 else { return }
+                guard pressedMouseMask & event.button == 0 else {
+                    delegate?.engineDidObservePointer(.duplicateDown)
+                    return
+                }
                 pressedMouseMask |= event.button
             } else {
-                guard pressedMouseMask & event.button != 0 else { return }
+                guard pressedMouseMask & event.button != 0 else {
+                    delegate?.engineDidObservePointer(.unmatchedUp)
+                    return
+                }
                 pressedMouseMask &= ~event.button
             }
             let mask = CSInputButton(rawValue: UInt(pressedMouseMask))
@@ -149,6 +187,12 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
                 let previousMask = event.kind == .down ? pressedMouseMask & ~event.button : pressedMouseMask | event.button
                 input.sendMousePosition(CSInputButton(rawValue: UInt(previousMask)), absolutePoint: event.point)
                 display?.cursor?.move(to: event.point)
+            }
+            // Records entry to the native API, not worker dispatch or a guest ACK.
+            if input.serverModeCursor {
+                delegate?.engineDidObservePointer(event.kind == .down ? .nativeServerDown : .nativeServerUp)
+            } else {
+                delegate?.engineDidObservePointer(event.kind == .down ? .nativeClientDown : .nativeClientUp)
             }
             input.sendMouseButton(button, mask: mask, pressed: event.kind == .down)
         case .scroll:
@@ -319,6 +363,7 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     nonisolated func spiceInputAvailable(_ connection: CSConnection, input: CSInput) {
         hopToMain(from: connection) { adapter in
             adapter.input = input
+            adapter.delegate?.engineDidObservePointer(.inputAvailable)
             // spice-gtk already defaults to client mouse mode. Do not
             // inject a redundant main-channel message during channel setup.
             if adapter.relativeMouseRequested {
@@ -332,6 +377,7 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
             if adapter.input === input {
                 adapter.pressedMouseMask = 0
                 adapter.input = nil
+                adapter.delegate?.engineDidObservePointer(.inputUnavailable)
             }
         }
     }

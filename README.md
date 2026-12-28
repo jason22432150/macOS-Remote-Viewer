@@ -140,7 +140,7 @@ App 啟動時會將自身的 POSIX Core Dump 軟、硬上限限制為 0，但 ma
 
 ### 連線檔安全清理
 
-連線檔須為一般檔案，不接受 symlink 或 FIFO。成功連線且允許刪除時，程式會先在同目錄建立私有 `.macremoteviewer-cleanup-*` 暫存目錄，原子移動檔案並核對 inode / device / size / mtime 後才刪除。若原路徑被其他檔案占用而無法安全還原，暫存目錄會保留原檔，請手動檢查（Finder 可用 Command+Shift+. 顯示隱藏檔）。此機制不保證抵抗具有相同使用者權限的惡意程式。
+連線檔須為一般檔案，不接受 symlink 或 FIFO。只有連線成功、實際顯示首幀、設定允許且檔案要求 `delete-this-file` 時才會在背景清理。尚未顯示畫面就斷線或失敗時，原檔保留；檔案提供者忙碌不會阻塞視窗或 MCP。若四個清理工作均被占用，後續檔案保留而不排隊。程式會先在同目錄建立私有 `.macremoteviewer-cleanup-*` 暫存目錄，原子移動檔案並核對 inode / device / size / mtime 後才刪除。若原路徑被其他檔案占用而無法安全還原，暫存目錄會保留原檔，請手動檢查（Finder 可用 Command+Shift+. 顯示隱藏檔）。此機制不保證抵抗具有相同使用者權限的惡意程式。
 
 ### 建置相依版本驗證
 
@@ -176,3 +176,9 @@ CI 另外使用固定 CycloneDX Schema revision 驗證 SBOM 與簽署後 App 內
 ## 授權
 
 本專案維護者有權授權的原創程式碼採用 **GNU General Public License v3.0 only（SPDX: GPL-3.0-only）**，完整條款見 [LICENSE](LICENSE)。第三方程式碼與函式庫維持其各自授權及著作權聲明，詳見 [ThirdPartyNotices/NOTICE.md](ThirdPartyNotices/NOTICE.md)。GPL-3.0 不替代第三方散布義務，也不表示所有候選安裝檔已可發布。
+
+### 從 Mac 拖放檔案至遠端 (SPICE)
+- 拖放 `.vv` 保留原連線匯入功能；一般檔案在已連線時會先確認目的分頁與檔名。
+- 支援最多 32 個普通檔案、每批合計 8 GiB；不支援目錄、符號連結、混合 `.vv` 與一般檔案。為避免檔案替換及誤傳，先建立唯讀來源的私有暫存副本，需有足夠 Mac 暫存空間。
+- 傳輸只複製，原檔保留。進度、取消與結果在底部顯示；已完成的部分檔案可能留在 Guest。遠端儲存位置由 SPICE Guest Agent 決定（不保證落在滑鼠位置），Windows Guest Agent 的版本不同可能使用桌面或下載資料夾。
+- 需要遠端 SPICE Agent 支援檔案傳輸且伺服器未禁止。若無法傳送，先確認 Guest 的服務與傳輸政策。**不需要** SSH、PVE API Token 或額外共享目錄。

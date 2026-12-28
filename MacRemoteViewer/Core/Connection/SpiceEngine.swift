@@ -95,6 +95,36 @@ public struct KeyEvent: Sendable, Equatable {
     }
 }
 
+/// Diagnostic stages, not event data. No coordinates, key values, button
+/// identities, guest data, host names, or timing measurements are recorded.
+public enum PointerDiagnosticStage: String, CaseIterable, Sendable {
+    case canvasDown = "canvas-down", canvasUp = "canvas-up"
+    case captureOnly = "capture-only", canvasBlocked = "canvas-blocked"
+    case mappingUnavailable = "mapping-unavailable", routerRejected = "router-rejected"
+    case routerForwarded = "router-forwarded"
+    case controllerBlocked = "controller-blocked", controllerForwarded = "controller-forwarded"
+    case inputAvailable = "input-available", inputUnavailable = "input-unavailable"
+    case inputMissing = "input-missing", inputDisabled = "input-disabled"
+    case duplicateDown = "duplicate-down", unmatchedUp = "unmatched-up"
+    case invalidButton = "invalid-button"
+    case nativeClientDown = "native-client-down", nativeClientUp = "native-client-up"
+    case nativeServerDown = "native-server-down", nativeServerUp = "native-server-up"
+
+    var message: String { "pointer-diagnostic " + rawValue }
+}
+
+/// Finite per-connection sample; ordinary pointer motion is never logged.
+/// Deliberately do not record unlimited click activity.
+struct PointerDiagnosticBudget {
+    private var counts: [PointerDiagnosticStage: Int] = [:]
+    mutating func record(_ stage: PointerDiagnosticStage) -> Bool {
+        let count = counts[stage, default: 0]
+        guard count < 4 else { return false }
+        counts[stage] = count + 1
+        return true
+    }
+}
+
 @MainActor
 public protocol SpiceEngineDelegate: AnyObject {
     func engineDidConnect()
@@ -104,9 +134,11 @@ public protocol SpiceEngineDelegate: AnyObject {
     func engineDidLoseDisplay()
     func engineDidRenderFrame()
     func engineDidUpdateAgent(_ capabilities: AgentCapabilities)
+    func engineDidObservePointer(_ stage: PointerDiagnosticStage)
 }
 
 public extension SpiceEngineDelegate {
+    func engineDidObservePointer(_ stage: PointerDiagnosticStage) {}
     func engineDidLoseDisplay() {}
     func engineDidRenderFrame() {}
 }
@@ -128,6 +160,7 @@ public protocol SpiceEngineing: AnyObject {
     func requestResolution(_ size: CGSize)
     func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void)
     func clearPendingResolution()
+    func transferFiles(_ urls: [URL], progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void, completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)?
     /// 多 session 時只讓作用中連線同步剪貼簿。
     func setClipboardSharingEnabled(_ enabled: Bool)
     var usesServerMouseMode: Bool { get }
@@ -141,6 +174,7 @@ public extension SpiceEngineing {
         requestResolution(size)
     }
     func clearPendingResolution() {}
+    func transferFiles(_ urls: [URL], progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void, completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)? { nil }
     var usesServerMouseMode: Bool { false }
     func requestRelativeMouseMode(_ enabled: Bool) {}
 }

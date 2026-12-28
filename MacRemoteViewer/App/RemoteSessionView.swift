@@ -134,10 +134,14 @@ struct SessionToolbarView: View {
             }
             let repairTitle = language == .zhHant ? "遠端顯示修復" : "Remote Display Repair"
             Button {
-                let binding = model.qxlSessions[controller.sessionID]
-                model.qxlPanel = QXLPanel(binding:binding?.isCurrent(in:model) == true ? binding : nil,
-                                          sessionID:controller.sessionID)
-            } label: { Image(systemName:"wrench.and.screwdriver") }
+                model.showRepair(for: controller.sessionID)
+            } label: {
+                if let job = model.repairUtilities[controller.sessionID]?.job, job.phase != nil {
+                    Label(language == .zhHant ? "修復處理中…" : "Repair in progress…", systemImage: "clock")
+                } else {
+                    Image(systemName: "wrench.and.screwdriver")
+                }
+            }
             .help(repairTitle)
             .accessibilityLabel(Text(repairTitle))
             Button(L10n.string(.ctrlAltDel, language: language)) { controller.sendSecureAttention() }
@@ -161,20 +165,28 @@ struct SessionStatusBar: View {
     @State private var showingResolution = false
     @Environment(AppModel.self) private var model
     var controller: SessionController
+    var transferAccessory: AnyView? = nil
     private var language: AppLanguage { model.settings.language }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                identity
-                metrics
-                warning
+        HStack(alignment: .center, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    identity
+                    metrics
+                    warning
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 3) {
+                    identity
+                    metrics
+                    warning
+                }
             }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 3) {
-                identity
-                metrics
-                warning
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let transferAccessory {
+                // Fixed from idle through completion; no state-driven reflow.
+                transferAccessory.frame(width: 230, height: 24)
             }
         }
         .font(.caption)

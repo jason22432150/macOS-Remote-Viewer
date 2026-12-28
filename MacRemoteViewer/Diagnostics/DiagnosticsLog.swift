@@ -29,6 +29,9 @@ enum DiagnosticLogPolicy {
         // string, including rejecting trailing newlines or extra fields.
         guard value.utf8.count <= 128 else { return "<redacted>" }
         if fixedEvents.contains(value) { return value }
+        if PointerDiagnosticStage.allCases.contains(where: { $0.message == value }) {
+            return value
+        }
         let range = NSRange(value.startIndex..., in: value)
         return numericEvents.contains { $0.firstMatch(in: value, range: range) != nil }
             ? value : "<redacted>"

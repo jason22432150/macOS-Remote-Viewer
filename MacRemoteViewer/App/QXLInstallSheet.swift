@@ -64,8 +64,14 @@ private enum QXLKeychain {
 
 struct QXLInstallSheet: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     let panel: QXLPanel
+    let utility: RepairUtility
+    private var job: RepairJob { utility.job }
+    private var busy: Bool { job.phase != nil }
+    private var notice: String {
+        get { job.notice }
+        nonmutating set { job.notice = newValue }
+    }
     private var binding: QXLBinding? { panel.binding }
     private var attached: SessionController? {
         guard let id = panel.sessionID ?? binding?.sessionID else { return nil }
@@ -76,11 +82,15 @@ struct QXLInstallSheet: View {
     @AppStorage("qxl-node") private var node=""
     @AppStorage("qxl-vmid") private var vmid=""
     @AppStorage("qxl-token-id") private var tokenID=""
-    @State private var secret=""
+    private var secret: String {
+        get { job.secret }
+        nonmutating set { job.secret = newValue }
+    }
     @State private var remember=false
-    @State private var busy=false
-    @State private var notice=""
-    @State private var permit:UUID?
+    private var permit: UUID? {
+        get { job.permit }
+        nonmutating set { job.permit = newValue }
+    }
     @State private var eligibleDriver:QXLResult?
     @State private var eligibleUID:Int?
     private var driverName: String? {
@@ -94,14 +104,30 @@ struct QXLInstallSheet: View {
         default: return nil
         }
     }
-    @State private var task:Task<Void,Never>?
     @State private var showManual=false
-    @State private var confirm=false
     private func tr(_ zh:String,_ en:String)->String { model.settings.language == .zhHant ? zh : en }
     private var current: Bool { binding?.isCurrent(in:model) == true }
     var body: some View {
+        Group {
+            if showManual {
+                DisplayRepairManual(zh: model.settings.language == .zhHant,
+                    initialKali: binding?.platform == .linuxQXL, save: save,
+                    done: { showManual = false })
+            } else {
+                ScrollView { controls.padding(16).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+        }
+        .onAppear { if baseline == nil { baseline = attached?.displaySize } }
+        .onChange(of: current) { _, value in
+            if !value && binding != nil {
+                permit = nil; eligibleDriver = nil; eligibleUID = nil
+                job.invalidateAuthority()
+            }
+        }
+    }
+    private var controls: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text(tr("遠端顯示修復","Remote Display Repair")).font(.headline)
+            Label(tr("遠端顯示修復","Remote Display Repair"), systemImage: "wrench.and.screwdriver").font(.headline)
             if let attached { displayStatus(attached) }
             if let b=binding {
                 Text(verbatim:"\(b.api.target.origin.absoluteString)  ·  \(b.api.target.node)  ·  VM \(b.api.target.vmid)")
@@ -112,19 +138,23 @@ struct QXLInstallSheet: View {
                 }
                 if permit != nil, let driver=driverName {
                     Text(verbatim:driver).font(.subheadline.weight(.semibold))
-                    Button(tr("第二步：確認安裝…","Step 2: Confirm installation…")) {
-                        confirm=true
-                    }.disabled(!current || busy)
+                    if job.confirming {
+                        installationConfirmation
+                    } else {
+                        Button(tr("第二步：確認安裝…","Step 2: Confirm installation…")) {
+                            job.confirming = true
+                        }.disabled(!current || busy)
+                    }
                 } else {
                     Button(tr("第一步：檢查 Guest 與顯示","Step 1: Check guest and display")) {
-                        start { await inspect(b) }
+                        job.start(.checking) { await inspect(b) }
                     }.disabled(!current || busy)
                 }
             } else if panel.sessionID != nil {
                 Text(tr("此 .vv 分頁沒有 PVE 管理權。請使用 Guest 本機備援，或另開受管理連線；不會提升既有分頁權限。",
                         "This .vv tab has no PVE authority. Use the guest kit or open a separate managed session; the current tab is not elevated."))
                 Button(tr("另開 PVE 管理連線…","Open a separate PVE managed session…")) {
-                    model.qxlPanel = QXLPanel(binding:nil)
+                    model.showRepair()
                 }
             } else {
                 Text(tr("先以受信任的 PVE HTTPS 位址開啟新的受管理工作階段；目前的 .vv 不會取得管理權。","Open a new managed session from a trusted PVE HTTPS origin. An imported .vv never grants management access."))
@@ -133,58 +163,54 @@ struct QXLInstallSheet: View {
                     GridRow{ Text(tr("節點","Node")); TextField("pve",text:$node) }
                     GridRow{ Text("VM ID"); TextField("100",text:$vmid) }
                     GridRow{ Text("Token ID"); TextField("user@pve!qxl",text:$tokenID) }
-                    GridRow{ Text(tr("密鑰","Secret")); SecureField(tr("留空以使用先前儲存的密鑰","Leave blank to use saved credential"),text:$secret) }
+                    GridRow{ Text(tr("密鑰","Secret")); SecureField(tr("留空以使用先前儲存的密鑰","Leave blank to use saved credential"),text: Binding(get: { job.secret }, set: { job.secret = $0 })) }
                 }
-                Toggle(tr("將此 VM 的密鑰儲存在本機鑰匙圈","Save this VM credential to the local Keychain"),isOn:$remember)
+                .disabled(busy)
+                Toggle(tr("將此 VM 的密鑰儲存在本機鑰匙圈","Save this VM credential to the local Keychain"),isOn:$remember).disabled(busy)
                 Text(tr("GuestAgent.Unrestricted 可管理整個 Guest；限單一 VM 的專用 Token，請勿使用 root。API 憑證須受 macOS 信任。","GuestAgent.Unrestricted grants broad guest access. Use a dedicated token limited to this VM, not root. macOS must trust the API certificate.")).font(.caption)
                 HStack {
-                    Button(tr("連線至指定 VM","Connect to this VM")) { start { await connect() } }
+                    Button(tr("連線至指定 VM","Connect to this VM")) { beginConnection() }
                     Button(tr("刪除此 VM 儲存的密鑰","Forget this VM credential")) {
                         do {try QXLKeychain.forget(target());secret="";notice=tr("已清除。","Cleared.")} catch { notice=errorText(error) }
                     }
                 }.disabled(busy)
             }
-            if busy { ProgressView().controlSize(.small) }
+            if let phase = job.phase {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    switch phase {
+                    case .connecting: Text(tr("正在建立管理連線…","Opening managed connection…"))
+                    case .checking: Text(tr("正在檢查 Guest…","Checking guest…"))
+                    case .installing: Text(tr("已確認，等待 Guest 回報…","Confirmed; awaiting guest result…"))
+                    }
+                }.accessibilityElement(children: .combine)
+            }
             if !notice.isEmpty { Text(verbatim:notice).textSelection(.enabled) }
             Divider()
+            Button(tr("手動安裝教學…","Manual install guide…")) { showManual = true }
+            DisclosureGroup(tr("備援安裝包及下載網址","Guest kits and download links")) {
+                VStack(alignment:.leading,spacing:7) {
+                    Button(tr("儲存 Windows ZIP…","Save Windows ZIP…")) { save(.windows) }
+                    Button(tr("儲存 Kali ZIP…","Save Kali ZIP…")) { save(.linuxQXL) }
+                    if binding?.platform == .windows {
+                        Text(tr("缺少媒體時：掛載官方 Fedora virtio-win 0.1.302-1 ISO，或 QXL 0.21 專用驗證光碟；請勿關閉 Windows 驅動簽章。","Missing media: mount the official Fedora virtio-win 0.1.302-1 ISO or verified QXL 0.21 media. Do not disable Windows driver signing.")).font(.caption)
+                    }
+                    Link(tr("已核實光碟 0.1.302","Verified ISO 0.1.302"),destination:URL(string:"https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/")!)
+                    Link("SPICE QXL",destination:URL(string:"https://www.spice-space.org/download.html")!)
+                    Link("VirtIO Windows",destination:URL(string:"https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/")!)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,5)
+            }
+            Divider()
             HStack {
-                Button(tr("儲存 Windows ZIP…","Save Windows ZIP…")) { save(.windows) }
-                Button(tr("儲存 Kali ZIP…","Save Kali ZIP…")) { save(.linuxQXL) }
-                Button(tr("手動安裝教學…","Manual install guide…")) { showManual=true }
-            }.disabled(busy)
-            if binding?.platform == .windows { Text(tr("缺少媒體時：掛載官方 Fedora virtio-win 0.1.302-1 ISO，或 QXL 0.21 專用驗證光碟；請勿關閉 Windows 驅動簽章。","Missing media: mount the official Fedora virtio-win 0.1.302-1 ISO or verified QXL 0.21 media. Do not disable Windows driver signing.")).font(.caption) }
-            HStack {
-                Link(tr("已核實光碟 0.1.302","Verified ISO 0.1.302"),destination:URL(string:"https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/")!)
-                Link("SPICE QXL",destination:URL(string:"https://www.spice-space.org/download.html")!)
-                Link("VirtIO Windows",destination:URL(string:"https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/")!)
+                Text(tr("隱藏視窗不會停止已開始的操作。","Hiding this window does not stop work in progress.")).font(.caption)
                 Spacer()
-                Button(tr("關閉","Close")) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                Button(tr("隱藏","Hide")) { utility.hide() }
             }
-        }.padding(20).frame(width:560).interactiveDismissDisabled(busy)
-        .sheet(isPresented:$showManual) {
-            DisplayRepairManual(zh:model.settings.language == .zhHant, initialKali:binding?.platform == .linuxQXL, save:save)
         }
-        .onAppear { baseline = attached?.displaySize }
-        .onDisappear { task?.cancel(); secret="" }
-        .onChange(of:current) { _,value in if !value && binding != nil { permit=nil;eligibleDriver=nil;eligibleUID=nil;confirm=false;task?.cancel() } }
-        .alert(tr("只修復這台 VM？","Repair only this VM?"),isPresented:$confirm) {
-            Button(tr("取消","Cancel"),role:.cancel){}
-            Button(tr("確認安裝","Confirm installation")) {
-                guard let b=binding, let p=permit, driverName != nil, current, !busy else { return }
-                permit=nil;eligibleDriver=nil;eligibleUID=nil
-                start {
-                    let active: @Sendable () async -> Bool = { @MainActor in b.isCurrent(in:model) }
-                    do {
-                        if b.platform == .windows {
-                            notice = explain(try await b.api.confirm(p,stillActive:active))
-                        } else {
-                            let state = try await b.api.confirmLinux(p,payload:DisplayRepairAssets.payload(),stillActive:active)
-                            notice = explainLinux(state)
-                        }
-                    } catch { notice = errorText(error) }
-                }
-            }
-        } message:{
+    }
+    private var installationConfirmation: some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(tr("只修復這台 VM？","Repair only this VM?")).font(.headline)
             if let b=binding, let driver=driverName {
                 Text(verbatim:"\(b.api.target.origin.absoluteString) / \(b.api.target.node) / VM \(b.api.target.vmid)\n\(driver)\n" + (b.platform == .linuxQXL
                     ? tr("只設定這位使用者的下次 Xfce 登入，不立即改尺寸、不啟動系統服務，也不重開機。",
@@ -193,25 +219,55 @@ struct QXLInstallSheet: View {
                     ? tr("只為已安裝的 0.1.302 新增 VioGpuSrv，不升級、不重開機。官方 MSI 本身未簽署，以固定 SHA-256 核對；這與顯卡驅動的簽章不同。", "Add only VioGpuSrv to the installed 0.1.302 product. No upgrade or restart. The official MSI is unsigned and verified by pinned SHA-256; the display driver signature is separate.")
                     : tr("只安裝這個顯示驅動，不會自動安裝服務或重開機。顯示可能暫時中斷。確認有備用 PVE 主控台。","Only this display driver will be installed, without automatically installing a service or restarting. Display may briefly disconnect. Have a fallback PVE console available.")))
             }
-        }
+            HStack {
+                Button(tr("取消","Cancel")) { job.confirming = false }
+                Button(tr("確認安裝","Confirm installation")) {
+                    guard let b=binding, let p=permit, driverName != nil, current, !busy else { return }
+                    permit=nil;eligibleDriver=nil;eligibleUID=nil
+                    job.confirming = false
+                    let epoch = job.authorityEpoch
+                    job.start(.installing) {
+                        let active: @Sendable () async -> Bool = { @MainActor in
+                            job.authorityEpoch == epoch && b.isCurrent(in:model)
+                        }
+                        do {
+                            if b.platform == .windows {
+                                notice = explain(try await b.api.confirm(p,stillActive:active))
+                            } else {
+                                let state = try await b.api.confirmLinux(p,payload:DisplayRepairAssets.payload(),stillActive:active)
+                                notice = explainLinux(state)
+                            }
+                        } catch { notice = errorText(error) }
+                    }
+                }
+            }.disabled(!current || busy)
+        }.padding(10).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
     }
     private func target() throws -> QXLTarget { try QXLTarget(origin:origin,node:node,vmid:vmid,tokenID:tokenID) }
-    @MainActor private func start(_ op:@escaping @MainActor () async -> Void) {
-        guard !busy else {return};busy=true; notice=""
-        task=Task { await op();busy=false }
-    }
-    @MainActor private func connect() async {
+    @MainActor private func beginConnection() {
+        guard !busy else { return }
         do {
-            let t=try target(), value=try secret.isEmpty ? QXLKeychain.load(t) : secret
-            let api=try QXLManagement(target:t,secret:value)
-            let (profile,u)=try await api.openManagedSession()
-            guard let platform = await api.managedPlatform() else { throw QXLError.configuration }
-            try Task.checkCancellation()
-            if remember { try QXLKeychain.save(value,t) }
-            secret=""
-            model.openQXL(profile:profile, uuid:u, platform:platform, api:api)
-            dismiss()
-        } catch { notice=errorText(error) }
+            let destination = try target()
+            let enteredSecret = secret
+            let saveCredential = remember
+            let selectedAtStart = model.selectedSessionID
+            job.start(.connecting) {
+                do {
+                    let value = try enteredSecret.isEmpty ? QXLKeychain.load(destination) : enteredSecret
+                    let api = try QXLManagement(target: destination, secret: value)
+                    let (profile, uuid) = try await api.openManagedSession()
+                    guard let platform = await api.managedPlatform() else { throw QXLError.configuration }
+                    try Task.checkCancellation()
+                    if saveCredential { try QXLKeychain.save(value, destination) }
+                    secret = ""
+                    let select = utility.window.isVisible && !utility.window.isMiniaturized
+                        && selectedAtStart == model.selectedSessionID
+                        && utility.window.isKeyWindow
+                    model.openQXL(profile: profile, uuid: uuid, platform: platform, api: api, selectNewTab: select)
+                    utility.hide()
+                } catch { notice = errorText(error) }
+            }
+        } catch { notice = errorText(error) }
     }
     @MainActor private func inspect(_ b:QXLBinding) async {
         permit=nil;eligibleDriver=nil;eligibleUID=nil
@@ -241,7 +297,10 @@ struct QXLInstallSheet: View {
             let target = session.lastSentResolution
             let actual = session.displaySize
             VStack(alignment:.leading,spacing:4) {
-                Text(tr("要求：","Requested: ") + size(target) + "     " + tr("Guest 回報：","Guest reported: ") + size(actual))
+                Text(verbatim: session.profile?.title ?? "SPICE").font(.subheadline.bold())
+                Text(tr("連線：","Connection: ") + connectionLabel(session.state))
+                LabeledContent(tr("Guest 目前解析度","Guest resolution"), value: size(actual))
+                LabeledContent(tr("要求的解析度","Requested resolution"), value: size(target))
                 Text(tr("SPICE Agent：","SPICE agent: ") + (session.agent.isConnected
                    ? (session.agent.supportsMonitorsConfig ? tr("支援顯示調整","monitor updates available") : tr("不支援顯示調整","no monitor update capability"))
                    : tr("未連線","disconnected")))
@@ -254,6 +313,16 @@ struct QXLInstallSheet: View {
                         : tr("Guest 尚未回報要求的尺寸。","Guest has not reported the requested size."))
                 }
             }.font(.caption).monospacedDigit()
+        }
+    }
+    private func connectionLabel(_ state: SessionState) -> String {
+        switch state {
+        case .connected: return tr("已連線", "Connected")
+        case .connecting, .parsing: return tr("連線中", "Connecting")
+        case .disconnecting: return tr("中斷連線中", "Disconnecting")
+        case .failed: return tr("連線失敗", "Connection failed")
+        case .disconnected: return tr("已中斷", "Disconnected")
+        case .idle: return tr("待命", "Idle")
         }
     }
     private func size(_ frame: RemoteFrame?) -> String { frame.map { "\($0.width)×\($0.height)" } ?? "—" }
@@ -274,7 +343,7 @@ struct QXLInstallSheet: View {
         let dialog = NSSavePanel()
         dialog.allowedContentTypes = [.zip]
         dialog.nameFieldStringValue = source.lastPathComponent
-        dialog.begin { result in
+        dialog.beginSheetModal(for: utility.window) { result in
             guard result == .OK, let destination = dialog.url else { return }
             do { try Data(contentsOf:source).write(to:destination,options:.atomic);notice=tr("已儲存備援 ZIP。","Guest kit saved.") }
             catch { notice=tr("無法儲存備援 ZIP。","Could not save the guest kit.") }
@@ -334,11 +403,11 @@ struct QXLInstallSheet: View {
 private struct DisplayRepairManual: View {
     let zh: Bool
     let save: (DisplayRepairPlatform) -> Void
-    @Environment(\.dismiss) private var dismiss
+    let done: () -> Void
     @State private var kali: Bool
     @State private var copied: String?
-    init(zh: Bool, initialKali: Bool, save: @escaping (DisplayRepairPlatform) -> Void) {
-        self.zh = zh; self.save = save; _kali = State(initialValue: initialKali)
+    init(zh: Bool, initialKali: Bool, save: @escaping (DisplayRepairPlatform) -> Void, done: @escaping () -> Void) {
+        self.zh = zh; self.save = save; self.done = done; _kali = State(initialValue: initialKali)
     }
     private func t(_ a:String,_ b:String) -> String { zh ? a : b }
     private let repo = "https://github.com/jason22432150/macOS-Remote-Viewer"
@@ -365,9 +434,9 @@ private struct DisplayRepairManual: View {
             HStack {
                 Button(kali ? t("儲存 Kali 備援 ZIP…","Save Kali kit…") : t("儲存 Windows 備援 ZIP…","Save Windows kit…")) { save(kali ? .linuxQXL : .windows) }
                 Spacer()
-                Button(t("完成","Done")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(t("完成","Done")) { done() }
             }
-        }.padding(20).frame(minWidth:520,idealWidth:620,minHeight:360,idealHeight:550)
+        }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     private func heading(_ title:String) -> some View { Text(verbatim:title).font(.headline).padding(.top,6) }
     private func para(_ a:String,_ b:String) -> some View { Text(verbatim:t(a,b)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true) }

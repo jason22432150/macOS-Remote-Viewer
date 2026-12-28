@@ -3427,6 +3427,32 @@ def overlay_display_resolution_receipt(checkout: Path) -> None:
     implementation.write_text(impl_text.replace(include_old, include_new, 1).replace(method_old, method_new, 1))
 
 
+def overlay_file_transfer(checkout: Path) -> None:
+    source = checkout / "Sources" / "CocoaSpice"
+    header = source / "include" / "CSSession.h"
+    _replace_once(header, [
+        ("/// Handles data sharing between client and server",
+         """/// Cancellable token for an explicit guest file copy.
+@interface MRVFileTransfer : NSObject
+- (void)cancel;
+@end
+
+/// Handles data sharing between client and server"""),
+        ("@property (nonatomic) BOOL shareClipboard;",
+         """@property (nonatomic) BOOL shareClipboard;
+/// The completion result is 0 success, 1 failed, 2 cancelled.
+- (nullable MRVFileTransfer *)pve_sendFiles:(NSArray<NSURL *> *)urls
+                                  progress:(void (^)(int64_t, int64_t))progress
+                                completion:(void (^)(NSInteger))completion
+    NS_SWIFT_NAME(pve_sendFiles(_:progress:completion:));"""),
+    ])
+    impl = source / "CSSession.m"
+    _replace_once(impl, [
+        ("@implementation CSSession\n", (OVERLAY / "file-transfer.inc").read_text() +
+         "\n@implementation CSSession\n" + (OVERLAY / "file-transfer-method.inc").read_text() + "\n"),
+    ])
+
+
 def main() -> None:
     checkout = Path(sys.argv[1]) if len(sys.argv) > 1 else CHECKOUT
     if not (checkout / "Package.swift").exists():
@@ -3471,6 +3497,7 @@ def main() -> None:
     overlay_display_resolution_receipt(checkout)
     overlay_connection_lifecycle(checkout)
     overlay_display_geometry_notifications(checkout)
+    overlay_file_transfer(checkout)
     print(f"已套用 Homebrew overlay：{checkout}")
 
 

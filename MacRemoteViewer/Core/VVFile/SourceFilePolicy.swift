@@ -9,9 +9,17 @@ public protocol FileAccessing: Sendable {
     func stopAccessing(_ url: URL)
     func readIdentified(from url: URL) throws -> (Data, SourceFileIdentity?)
     func removeMatchingItem(at url: URL, identity: SourceFileIdentity) -> SourceCleanupResult
+    func removeMatchingItem(at url: URL, identity: SourceFileIdentity,
+                            shouldContinue: @Sendable () -> Bool) -> SourceCleanupResult
 }
 
 public extension FileAccessing {
+    func removeMatchingItem(at url: URL, identity: SourceFileIdentity,
+                            shouldContinue: @Sendable () -> Bool) -> SourceCleanupResult {
+        guard shouldContinue() else { return .skipped }
+        return removeMatchingItem(at: url, identity: identity)
+    }
+
     func readIdentified(from url: URL) throws -> (Data, SourceFileIdentity?) {
         let before = try? identity(of: url)
         let data = try read(from: url)
@@ -121,11 +129,16 @@ public struct FoundationFileAccessor: FileAccessing {
     /// directory entry atomically to a private directory on the same filesystem,
     /// then verify the moved object before unlinking. Never overwrite on restore.
     public func removeMatchingItem(at url: URL, identity expected: SourceFileIdentity) -> SourceCleanupResult {
-        guard url.isFileURL, url.path == expected.path,
+        removeMatchingItem(at: url, identity: expected, shouldContinue: { true })
+    }
+
+    public func removeMatchingItem(at url: URL, identity expected: SourceFileIdentity,
+                                   shouldContinue: @Sendable () -> Bool) -> SourceCleanupResult {
+        guard shouldContinue(), url.isFileURL, url.path == expected.path,
               url.pathExtension.lowercased() == "vv" else { return .skipped }
         let parent = url.deletingLastPathComponent()
         let name = url.lastPathComponent
-        let parentFD = Darwin.open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        let parentFD = Darwin.open(parent.path, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
         guard parentFD >= 0 else { return .permissionDenied }
         defer { Darwin.close(parentFD) }
         var info = stat()
@@ -133,13 +146,15 @@ public struct FoundationFileAccessor: FileAccessing {
         guard Self.isRegular(info), info.st_size >= 0,
               Self.identity(info, path: url.path) == expected else { return .replacedFilePreserved }
 
+        guard shouldContinue() else { return .skipped }
         let stage = ".macremoteviewer-cleanup-" + UUID().uuidString
         guard mkdirat(parentFD, stage, mode_t(0o700)) == 0 else { return .permissionDenied }
         defer { _ = unlinkat(parentFD, stage, AT_REMOVEDIR) } // only succeeds when empty
-        let stageFD = openat(parentFD, stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let stageFD = openat(parentFD, stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard stageFD >= 0 else { return .permissionDenied }
         defer { Darwin.close(stageFD) }
         let stagedName = name
+        guard shouldContinue() else { return .skipped }
         guard renameatx_np(parentFD, name, stageFD, stagedName, UInt32(RENAME_EXCL)) == 0 else {
             return .permissionDenied
         }
@@ -147,12 +162,14 @@ public struct FoundationFileAccessor: FileAccessing {
         let matches = fstatat(stageFD, stagedName, &moved, AT_SYMLINK_NOFOLLOW) == 0
             && Self.isRegular(moved) && moved.st_size >= 0
             && Self.identity(moved, path: url.path) == expected
-        if matches && unlinkat(stageFD, stagedName, 0) == 0 { return .deleted }
+        let stillEligible = shouldContinue()
+        if stillEligible && matches && unlinkat(stageFD, stagedName, 0) == 0 { return .deleted }
 
         // A new file may already occupy the original name. Preserve both rather
         // than replace it or delete the staged object; the hidden directory remains.
         let restored = renameatx_np(stageFD, stagedName, parentFD, name, UInt32(RENAME_EXCL)) == 0
         if !restored { return .permissionDenied }
+        if !stillEligible { return .skipped }
         return matches ? .permissionDenied : .replacedFilePreserved
     }
 
@@ -183,8 +200,9 @@ public struct SourceFileCleanup: Sendable {
 
     /// Only an identity for a file explicitly marked for deletion is passed
     /// by the controller. No authentication data is needed for cleanup.
-    public func deleteIfNeeded(sourceIdentity: SourceFileIdentity?, files: FileAccessing) -> SourceCleanupResult {
-        guard deleteAfterSuccessfulConnect else { return .skipped }
+    public func deleteIfNeeded(sourceIdentity: SourceFileIdentity?, files: FileAccessing,
+                               shouldContinue: @Sendable () -> Bool = { true }) -> SourceCleanupResult {
+        guard deleteAfterSuccessfulConnect, shouldContinue() else { return .skipped }
         guard let identity = sourceIdentity, identity.fileNumber != 0,
               identity.volumeIdentifier != 0 else {
             return .skipped
@@ -196,7 +214,7 @@ public struct SourceFileCleanup: Sendable {
                 files.stopAccessing(url)
             }
         }
-        return files.removeMatchingItem(at: url, identity: identity)
+        return files.removeMatchingItem(at: url, identity: identity, shouldContinue: shouldContinue)
     }
 }
 

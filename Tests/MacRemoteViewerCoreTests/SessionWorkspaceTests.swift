@@ -3,6 +3,17 @@ import XCTest
 
 @MainActor
 final class SessionWorkspaceTests: XCTestCase {
+    func testBackgroundManagedConnectionKeepsCurrentSelection() throws {
+        let harness = WorkspaceHarness()
+        let first = try Self.profile(title: "active", sessionID: "s1")
+        let second = try Self.profile(title: "background", sessionID: "s2")
+        harness.workspace.open(first)
+        harness.workspace.open([second], selecting: false)
+        XCTAssertEqual(harness.workspace.sessions.map(\.sessionID), ["s1", "s2"])
+        XCTAssertEqual(harness.workspace.selectedSessionID, "s1")
+        XCTAssertTrue(harness.workspace.showsTabBar)
+    }
+
     func testOpeningFirstProfileSelectsThatSession() throws {
         let harness = WorkspaceHarness()
         let profile = try Self.profile(title: "first", sessionID: "s1")

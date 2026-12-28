@@ -313,14 +313,22 @@ final class RemoteCanvasView: MTKView {
 
     override func mouseMoved(with event: NSEvent) { handleMouse(event) }
     override func mouseDown(with event: NSEvent) {
-        guard isActive else { return }
+        controller?.engineDidObservePointer(.canvasDown)
+        guard isActive else {
+            controller?.engineDidObservePointer(.canvasBlocked)
+            return
+        }
         window?.makeFirstResponder(self)
         if router?.captured == false {
             router?.captured = true
+            controller?.engineDidObservePointer(.captureOnly)
             if beginRelativeCapture(event) { return }
             return
         }
-        if !isRelativeCaptured, beginRelativeCapture(event) { return }
+        if !isRelativeCaptured, beginRelativeCapture(event) {
+            controller?.engineDidObservePointer(.captureOnly)
+            return
+        }
         handleMouse(event)
     }
     override func mouseUp(with event: NSEvent) { handleMouse(event) }
@@ -330,7 +338,11 @@ final class RemoteCanvasView: MTKView {
     /// 右鍵／側鍵按住時 AppKit 改送 *Dragged；不轉發則本機游標已隱藏、guest 也收不到移動。
     override func rightMouseDragged(with event: NSEvent) { handleMouse(event) }
     override func otherMouseDown(with event: NSEvent) {
-        guard isActive else { return }
+        controller?.engineDidObservePointer(.canvasDown)
+        guard isActive else {
+            controller?.engineDidObservePointer(.canvasBlocked)
+            return
+        }
         window?.makeFirstResponder(self)
         handleMouse(event)
     }
@@ -373,15 +385,33 @@ final class RemoteCanvasView: MTKView {
     }
 
     private func handleMouse(_ event: NSEvent) {
+        let transition: Bool
+        switch event.type {
+        case .leftMouseDown, .otherMouseDown:
+            // The overrides record these before the capture/active guards.
+            transition = true
+        case .rightMouseDown:
+            transition = true
+            controller?.engineDidObservePointer(.canvasDown)
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            transition = true
+            controller?.engineDidObservePointer(.canvasUp)
+        default: transition = false
+        }
         guard isActive, let controller, let router, router.captured,
-              controller.state == .connected else { showLocalCursor(); return }
+              controller.state == .connected else {
+            if transition { self.controller?.engineDidObservePointer(.canvasBlocked) }
+            showLocalCursor(); return
+        }
         if isRelativeCaptured && !controller.usesServerMouseMode {
+            if transition { controller.engineDidObservePointer(.canvasBlocked) }
             endRelativeCapture()
             releaseKeys()
             return
         }
         // A requested/accepted relative mode is not a capture until the user clicks.
         if controller.relativeMouseRequested && controller.usesServerMouseMode && !isRelativeCaptured {
+            if transition { controller.engineDidObservePointer(.canvasBlocked) }
             showLocalCursor()
             return
         }
@@ -394,7 +424,10 @@ final class RemoteCanvasView: MTKView {
                 if event.type != .mouseMoved {
                     for key in router.beforePointerInteraction() { controller.sendKey(key) }
                 }
+                if transition { controller.engineDidObservePointer(.routerForwarded) }
                 controller.sendMouse(mouse)
+            } else if transition {
+                controller.engineDidObservePointer(.routerRejected)
             }
             // 側鍵上頁／下一頁只在畫面內送出，與滑鼠事件範圍一致。
             if insideDisplay {
@@ -403,6 +436,7 @@ final class RemoteCanvasView: MTKView {
                 }
             }
         } else {
+            if transition { controller.engineDidObservePointer(.mappingUnavailable) }
             showLocalCursor()
         }
     }

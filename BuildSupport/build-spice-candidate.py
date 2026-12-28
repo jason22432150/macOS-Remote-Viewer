@@ -336,7 +336,10 @@ def main():
     env["SDKROOT"] = str(sdk)
     env["CC"] = capture("xcrun", "--sdk", "macosx", "--find", "clang")
     env["CXX"] = capture("xcrun", "--sdk", "macosx", "--find", "clang++")
-    env["MACOSX_DEPLOYMENT_TARGET"] = capture("xcrun", "--sdk", "macosx", "--show-sdk-version")
+    sdk_version = capture("xcrun", "--sdk", "macosx", "--show-sdk-version")
+    host_version = capture("sw_vers", "-productVersion")
+    env["MACOSX_DEPLOYMENT_TARGET"] = capture(
+        "python3", HERE / "macos-deployment-target.py", host_version, sdk_version)
     import shlex
     flags = "-arch arm64 -isysroot " + shlex.quote(str(sdk))
     # Keep candidate flags reproducible rather than inheriting runner overrides.
@@ -405,7 +408,8 @@ def main():
         "candidate_exports": len(symbols),
         "extra_exports": extra,
         "meson": capture("meson", "--version"),
-        "sdk_version": env["MACOSX_DEPLOYMENT_TARGET"],
+        "sdk_version": sdk_version,
+        "deployment_target": env["MACOSX_DEPLOYMENT_TARGET"],
         "compiler": capture(env["CC"], "--version"),
         "openssl": capture("pkg-config", "--modversion", "openssl", env=env),
         "tls_dependencies": {
@@ -432,6 +436,7 @@ def main():
             "subprojects/.wraplock": source_before["subprojects/.wraplock"],
         },
         "sdk_version": report["sdk_version"],
+        "deployment_target": report["deployment_target"],
         "compiler": report["compiler"],
         "meson": report["meson"],
         "ninja": capture("ninja", "--version"),
@@ -449,7 +454,7 @@ def main():
         entries["evidence/" + name] = evidence / name
     for name in ("build-spice-candidate.py", "audit-spice-source.py",
                  "spice-receive-candidate.py", "spice-receive-limits.h",
-                 "lockfile.toml"):
+                 "lockfile.toml", "macos-deployment-target.py"):
         entries["recipe/" + name] = HERE / name
     entries["recipe/patches/homebrew-macos-drm.patch"] = HERE / "patches/homebrew-macos-drm.patch"
     for name in ("intro-buildoptions.json", "intro-dependencies.json", "intro-compilers.json"):

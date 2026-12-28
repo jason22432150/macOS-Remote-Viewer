@@ -5,7 +5,7 @@
 cpu = "arm64"
 macos = "27.0.1"
 xcode = "27.1"
-# 產品規劃仍為 14.0；Homebrew bottle 以本機 SDK 建置，原型 xcconfig 跟 SDK，避免 ld version 警告。
+# 產品規劃仍為 14.0；實際建置目標不得高於 host 或 SDK，打包時另核對原生依賴的最低系統版本。
 deployment_target = "14.0"
 
 [cocoaspice]
@@ -26,10 +26,12 @@ macos_patch_sha256 = "f2cc068e62d4310825f1107820fefb4c29c318acd45cabc4247528a91f
 note = "原型以 overlay 相容：CSMain 使用 g_main_context_default()，gst_ios_init 改呼叫 gst_init。缺少 UTM fork 的 spice_util_set_main_context 與靜態 gst_plugin_*_register。"
 
 [glib]
-# CI #200 detected Homebrew patch-version drift; revalidate this candidate in CI.
+# Homebrew stable 2.90.3; upstream 2026-12-18 security/bug-fix release.
+# https://download.gnome.org/sources/glib/2.90/glib-2.90.3.news
+# Revalidate the exact keg in native CI; keep strict mismatch rejection.
 source = "homebrew"
 formula = "glib"
-version = "2.90.2"
+version = "2.90.3"
 
 [gstreamer]
 source = "homebrew"
