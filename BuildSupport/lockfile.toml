@@ -26,10 +26,12 @@ macos_patch_sha256 = "f2cc068e62d4310825f1107820fefb4c29c318acd45cabc4247528a91f
 note = "原型以 overlay 相容：CSMain 使用 g_main_context_default()，gst_ios_init 改呼叫 gst_init。缺少 UTM fork 的 spice_util_set_main_context 與靜態 gst_plugin_*_register。"
 
 [glib]
-# CI #200 detected Homebrew patch-version drift; revalidate this candidate in CI.
+# Homebrew stable 2.90.3; upstream 2026-12-18 security/bug-fix release.
+# https://download.gnome.org/sources/glib/2.90/glib-2.90.3.news
+# Revalidate the exact keg in native CI; keep strict mismatch rejection.
 source = "homebrew"
 formula = "glib"
-version = "2.90.2"
+version = "2.90.3"
 
 [gstreamer]
 source = "homebrew"
