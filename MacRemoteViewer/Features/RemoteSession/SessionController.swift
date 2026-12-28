@@ -159,6 +159,15 @@ public final class SessionController: SpiceEngineDelegate, Identifiable {
         }
     }
 
+    /// The exact generation that was confirmed must still be connected.
+    public func transferFiles(_ urls: [URL], generation: UUID,
+                              progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void,
+                              completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)? {
+        guard state == .connected, agent.isConnected, generation == connectionGeneration,
+              case .files = FileDropPolicy.classify(urls) else { return nil }
+        return engine.transferFiles(urls, progress: progress, completion: completion)
+    }
+
     public func cancel() {
         connectionGeneration = UUID()
         pendingSourceIdentity = nil

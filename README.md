@@ -176,3 +176,9 @@ CI 另外使用固定 CycloneDX Schema revision 驗證 SBOM 與簽署後 App 內
 ## 授權
 
 本專案維護者有權授權的原創程式碼採用 **GNU General Public License v3.0 only（SPDX: GPL-3.0-only）**，完整條款見 [LICENSE](LICENSE)。第三方程式碼與函式庫維持其各自授權及著作權聲明，詳見 [ThirdPartyNotices/NOTICE.md](ThirdPartyNotices/NOTICE.md)。GPL-3.0 不替代第三方散布義務，也不表示所有候選安裝檔已可發布。
+
+### 從 Mac 拖放檔案至遠端 (SPICE)
+- 拖放 `.vv` 保留原連線匯入功能；一般檔案在已連線時會先確認目的分頁與檔名。
+- 支援最多 32 個普通檔案、每批合計 8 GiB；不支援目錄、符號連結、混合 `.vv` 與一般檔案。為避免檔案替換及誤傳，先建立唯讀來源的私有暫存副本，需有足夠 Mac 暫存空間。
+- 傳輸只複製，原檔保留。進度、取消與結果在底部顯示；已完成的部分檔案可能留在 Guest。遠端儲存位置由 SPICE Guest Agent 決定（不保證落在滑鼠位置），Windows Guest Agent 的版本不同可能使用桌面或下載資料夾。
+- 需要遠端 SPICE Agent 支援檔案傳輸且伺服器未禁止。若無法傳送，先確認 Guest 的服務與傳輸政策。**不需要** SSH、PVE API Token 或額外共享目錄。

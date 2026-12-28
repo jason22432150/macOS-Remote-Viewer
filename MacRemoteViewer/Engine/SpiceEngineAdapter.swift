@@ -10,6 +10,8 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     weak var delegate: SpiceEngineDelegate?
 
     private var connection: CSConnection?
+    private var activeFileTransfer: MRVFileTransfer?
+    private var fileTransferGeneration = UUID()
     // No native object or credential is retained for this integration assertion.
     private(set) var lastNativeCredentialCleanupSucceeded: Bool?
     private var input: CSInput?
@@ -96,6 +98,9 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
     }
 
     func disconnect() {
+        activeFileTransfer?.cancel()
+        activeFileTransfer = nil
+        fileTransferGeneration = UUID()
         releaseKeys()
         spicePasteboard.stopPolling()
         connection?.session.pve_setClipboardDelegate(nil, enabled: false)
@@ -115,6 +120,23 @@ final class SpiceEngineAdapter: NSObject, SpiceEngineing, CSConnectionDelegate {
         display = nil
         attachedRenderer = nil
         pendingResolution = nil
+    }
+
+    func transferFiles(_ urls: [URL], progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void,
+                       completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)? {
+        guard activeFileTransfer == nil, let connection else { return nil }
+        let generation = UUID()
+        fileTransferGeneration = generation
+        guard let token = connection.session.pve_sendFiles(urls, progress: { sent, total in
+            Task { @MainActor in progress(sent, total) }
+        }, completion: { [weak self] result in
+            Task { @MainActor in
+                if self?.fileTransferGeneration == generation { self?.activeFileTransfer = nil }
+                completion(result)
+            }
+        }) else { return nil }
+        activeFileTransfer = token
+        return { token.cancel() }
     }
 
     func sendMouse(_ event: MouseEvent) {

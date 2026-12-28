@@ -160,6 +160,7 @@ public protocol SpiceEngineing: AnyObject {
     func requestResolution(_ size: CGSize)
     func requestResolution(_ size: CGSize, receipt: @escaping @MainActor @Sendable (SpiceResolutionReceipt) -> Void)
     func clearPendingResolution()
+    func transferFiles(_ urls: [URL], progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void, completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)?
     /// 多 session 時只讓作用中連線同步剪貼簿。
     func setClipboardSharingEnabled(_ enabled: Bool)
     var usesServerMouseMode: Bool { get }
@@ -173,6 +174,7 @@ public extension SpiceEngineing {
         requestResolution(size)
     }
     func clearPendingResolution() {}
+    func transferFiles(_ urls: [URL], progress: @escaping @MainActor @Sendable (Int64, Int64) -> Void, completion: @escaping @MainActor @Sendable (Int) -> Void) -> (@MainActor () -> Void)? { nil }
     var usesServerMouseMode: Bool { false }
     func requestRelativeMouseMode(_ enabled: Bool) {}
 }

@@ -27,6 +27,7 @@ LINKS = {"Sources/CocoaSpiceNoUsb", "Sources/CocoaSpiceRenderer/CSRenderer.h"}
 LIMIT = 64 * 1024 * 1024
 COUNT = 10000
 RECIPES = ("lockfile.toml", "bootstrap-cocoaspice.sh", "cocoaspice/overlay.py",
+           "cocoaspice/file-transfer.inc", "cocoaspice/file-transfer-method.inc",
            "cocoaspice-source-evidence.py", "generate-xcconfig.sh", "homebrew-git-source-evidence.py")
 
 def digest(data):

@@ -4,6 +4,11 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @State private var pendingTransfer: TransferConfirmation?
+    @State private var fileTransfer = FileTransferJob()
+    @State private var dropError: String?
+    @State private var loadingDrop = false
+    private var zh: Bool { model.settings.language == .zhHant }
 
     var body: some View {
         Group {
@@ -13,10 +18,39 @@ struct ContentView: View {
                 sessionWorkspace
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let dropError {
+                HStack {
+                    Text(dropError).foregroundStyle(.red)
+                    Spacer()
+                    Button(zh ? "關閉" : "Close") { self.dropError = nil }
+                }.padding(8).background(.bar)
+            }
+            if fileTransfer.phase != .idle { transferBar }
+        }
         .frame(minWidth: 800, minHeight: 560)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             handleDrop(providers)
         }
+        .alert(item: $pendingTransfer) { request in
+            Alert(title: Text(zh ? "傳送檔案？" : "Send files?"),
+                  message: Text((zh ? "目的工作階段：" : "Destination: ") + request.title + "\n" +
+                    request.files.map { String($0.lastPathComponent.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? "�" : String($0) }.joined()) }.joined(separator: "\n") + "\n" +
+                    (zh ? "複製至遠端 Guest Agent 指定位置；保留原檔。" : "Copies to the guest agent's destination; originals are retained.")),
+                  primaryButton: .default(Text(zh ? "傳送" : "Send")) {
+                      guard model.selectedSessionID == request.session.sessionID,
+                            request.session.connectionGeneration == request.generation,
+                            request.session.state == .connected else {
+                          dropError = zh ? "工作階段已變更，請重新拖放。" : "Session changed; drop the files again."
+                          return
+                      }
+                      fileTransfer.start(request)
+                  }, secondaryButton: .cancel())
+        }
+        .onChange(of: fileTransfer.targetIsConnected) { _, connected in
+            if !connected { fileTransfer.cancel() }
+        }
+        .onDisappear { fileTransfer.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
             if let window = note.object as? NSWindow, window === model.repairOwner {
                 model.closeRepairUtilities()
@@ -70,17 +104,91 @@ struct ContentView: View {
         }
     }
 
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        for provider in providers {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in
-                    model.open(urls: [url])
-                }
+    private var transferBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.up.doc")
+            Text(fileTransfer.title).lineLimit(1)
+            switch fileTransfer.phase {
+            case .preparing:
+                Text(zh ? "準備複製…" : "Preparing files…")
+                ProgressView().controlSize(.small)
+            case .sending:
+                Text(zh ? "傳輸中" : "Sending")
+                ProgressView(value: fileTransfer.fraction).frame(maxWidth: 140)
+                Text("\(Int(fileTransfer.fraction * 100))%")
+            case .cancelling:
+                Text(zh ? "取消中…" : "Cancelling…")
+            case .succeeded:
+                Text(zh ? "傳輸成功" : "Transfer completed").foregroundStyle(.green)
+            case .failed:
+                Text(zh ? "傳輸失敗：來源或遠端 Agent 不可用／傳輸被拒絕" : "Transfer failed: file or guest agent unavailable / transfer rejected").foregroundStyle(.red)
+            case .cancelled:
+                Text(zh ? "已取消" : "Cancelled")
+            case .idle: EmptyView()
             }
+            Spacer()
+            if fileTransfer.busy {
+                Button(zh ? "取消" : "Cancel") { fileTransfer.cancel() }
+                    .disabled(fileTransfer.phase == .cancelling)
+            } else {
+                Button(zh ? "關閉" : "Close") { fileTransfer.clear() }
+            }
+        }.padding(8).background(.bar)
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !providers.isEmpty, providers.count <= 32 else {
+            dropError = zh ? "每次最多 32 個檔案。" : "Drop up to 32 files at a time."
+            return false
+        }
+        guard !loadingDrop else { return false }
+        loadingDrop = true
+        // Snapshot the destination before asynchronous provider loading.
+        let destination = model.session
+        let generation = destination?.connectionGeneration
+        let collector = DropURLCollector(count: providers.count) { urls in
+            Task { @MainActor in
+                loadingDrop = false
+                guard let urls else {
+                    dropError = zh ? "無法讀取拖放項目。" : "Cannot read dropped item."
+                    return
+                }
+                processDrop(urls, destination: destination, generation: generation)
+            }
+        }
+        for (index, provider) in providers.enumerated() {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in collector.receive(url, at: index) }
         }
         return true
     }
+
+    private func processDrop(_ urls: [URL], destination: SessionController?, generation: UUID?) {
+        switch FileDropPolicy.classify(urls) {
+        case .connections(let files):
+            model.open(urls: files)
+        case .files(let files):
+            guard !fileTransfer.busy, pendingTransfer == nil,
+                  let destination, let generation, destination.state == .connected,
+                  destination.agent.isConnected,
+                  model.selectedSessionID == destination.sessionID,
+                  destination.connectionGeneration == generation else {
+                dropError = zh ? "請先建立連線並確保 Guest Agent 可用；或等目前傳輸完成。" : "Connect to a guest with its agent available, or wait for the current transfer."
+                return
+            }
+            let title = destination.profile?.title ?? "SPICE"
+            let address = destination.profile?.remoteAddress.map { " (" + $0 + ")" } ?? ""
+            do {
+                let sources = try FileTransferBatch.inspect(files)
+                pendingTransfer = TransferConfirmation(session: destination, generation: generation,
+                    sources: sources, title: title + address)
+            } catch {
+                dropError = zh ? "僅支援普通檔案（每批最多 8 GiB），不支援資料夾或符號連結。" : "Regular files only, up to 8 GiB per batch; folders and symbolic links are unsupported."
+            }
+        case .invalid:
+            dropError = zh ? "請分開拖放 .vv 連線檔和一般檔案。" : "Drop .vv connection files separately from ordinary files."
+        }
+    }
+
 }
 
 /// 兩個以上連線時顯示的分頁列；關閉分頁不會動到其他連線。
