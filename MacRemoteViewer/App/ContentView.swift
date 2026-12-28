@@ -14,19 +14,10 @@ struct ContentView: View {
         Group {
             if model.sessions.isEmpty {
                 WelcomeView()
+                    .overlay(alignment: .bottomTrailing) { transferOverlay }
             } else {
                 sessionWorkspace
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let dropError {
-                HStack {
-                    Text(dropError).foregroundStyle(.red)
-                    Spacer()
-                    Button(zh ? "關閉" : "Close") { self.dropError = nil }
-                }.padding(8).background(.bar)
-            }
-            if fileTransfer.phase != .idle { transferBar }
         }
         .frame(minWidth: 800, minHeight: 560)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -98,49 +89,98 @@ struct ContentView: View {
                     .accessibilityHidden(session.sessionID != model.selectedSessionID)
                 }
             }
+            // An overlay never alters the canvas proposal or the guest resolution.
+            .overlay(alignment: .bottomTrailing) { transferOverlay }
             if let selected = model.session {
                 SessionStatusBar(controller: selected)
             }
         }
     }
 
-    private var transferBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.up.doc")
-            Text(fileTransfer.title).lineLimit(1)
-            switch fileTransfer.phase {
-            case .preparing:
-                Text(zh ? "準備複製…" : "Preparing files…")
-                ProgressView().controlSize(.small)
-            case .sending:
-                Text(zh ? "傳輸中" : "Sending")
-                ProgressView(value: fileTransfer.fraction).frame(maxWidth: 140)
-                Text("\(Int(fileTransfer.fraction * 100))%")
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Text(transferRateLabel)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
+    @ViewBuilder
+    private var transferOverlay: some View {
+        if dropError != nil || fileTransfer.phase != .idle {
+            VStack(alignment: .trailing, spacing: 6) {
+                if let dropError {
+                    HStack(spacing: 8) {
+                        Text(dropError)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .allowsHitTesting(false)
+                        Spacer(minLength: 4)
+                        Button(zh ? "關閉" : "Close") { self.dropError = nil }
+                    }
+                    .padding(10)
+                    .background { transferCardBackground }
                 }
-            case .cancelling:
-                Text(zh ? "取消中…" : "Cancelling…")
-            case .succeeded:
-                Text(zh ? "傳輸成功" : "Transfer completed").foregroundStyle(.green)
-            case .failed:
-                Text(zh ? "傳輸失敗：來源或遠端 Agent 不可用／傳輸被拒絕" : "Transfer failed: file or guest agent unavailable / transfer rejected").foregroundStyle(.red)
-            case .cancelled:
-                Text(zh ? "已取消" : "Cancelled")
-            case .idle: EmptyView()
+                if fileTransfer.phase != .idle { transferBar }
             }
-            Spacer()
+            .frame(width: 360)
+            .padding(10)
+        }
+    }
+
+    // Status text and material are click-through; only the explicit controls
+    // intercept mouse input. Keep this in the overlay, not the viewport layout.
+    private var transferCardBackground: some View {
+        RoundedRectangle(cornerRadius: 10)
+            .fill(.regularMaterial)
+            .shadow(radius: 3)
+            .allowsHitTesting(false)
+    }
+
+    private var transferBar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up.doc")
+                    Text(fileTransfer.title).lineLimit(1)
+                }
+                .font(.caption.weight(.semibold))
+                switch fileTransfer.phase {
+                case .preparing:
+                    HStack {
+                        Text(zh ? "準備複製…" : "Preparing files…")
+                        ProgressView().controlSize(.small)
+                    }
+                case .sending:
+                    HStack(spacing: 6) {
+                        Text(zh ? "傳輸中" : "Sending")
+                        Spacer(minLength: 0)
+                        Text("\(Int(fileTransfer.fraction * 100))%")
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: fileTransfer.fraction)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(transferRateLabel)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                case .cancelling:
+                    Text(zh ? "取消中…" : "Cancelling…")
+                case .succeeded:
+                    Text(zh ? "傳輸成功" : "Transfer completed").foregroundStyle(.green)
+                case .failed:
+                    Text(zh ? "傳輸失敗：來源或遠端 Agent 不可用／傳輸被拒絕" : "Transfer failed: file or guest agent unavailable / transfer rejected")
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .cancelled:
+                    Text(zh ? "已取消" : "Cancelled")
+                case .idle: EmptyView()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
             if fileTransfer.busy {
                 Button(zh ? "取消" : "Cancel") { fileTransfer.cancel() }
                     .disabled(fileTransfer.phase == .cancelling)
             } else {
                 Button(zh ? "關閉" : "Close") { fileTransfer.clear() }
             }
-        }.padding(8).background(.bar)
+        }
+        .padding(10)
+        .background { transferCardBackground }
     }
 
     private var transferRateLabel: String {

@@ -10,6 +10,17 @@ class FileTransferContract(unittest.TestCase):
         self.assertIn("rate.record(sent:", job)
         self.assertIn("TimelineView(.periodic", bar)
         self.assertIn("fileTransfer.rateStatus", bar)
+    def test_transfer_messages_do_not_resize_remote_canvas(self):
+        src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
+        self.assertNotIn(".safeAreaInset(", src,
+                         "Transfer status must not reduce the remote viewport")
+        workspace = src.split("private var sessionWorkspace:", 1)[1].split(
+            "private var transferOverlay:", 1)[0]
+        self.assertIn(".overlay(alignment: .bottomTrailing)", workspace)
+        self.assertIn("transferOverlay", workspace)
+        self.assertLess(workspace.index("transferOverlay"),
+                        workspace.index("SessionStatusBar(controller:"))
+        self.assertIn(".allowsHitTesting(false)", src)
     def test_drop_routes_connection_files_separately(self):
         src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
         self.assertIn("FileDropPolicy.classify", src)
