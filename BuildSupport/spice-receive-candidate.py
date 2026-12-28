@@ -228,6 +228,36 @@ def patch_agent(text):
         '    c->agent_msg_pos = 0;\n'
         '    spice_channel_disconnect(channel, SPICE_CHANNEL_ERROR_IO);\n'
         '}')
+    # A Windows vdagent 0.13 clipboard-control event can reset its partial
+    # incoming message state while file data is in flight. Avoid requiring
+    # that guest state for file DATA records: each fits in one VDI chunk,
+    # without shrinking disk reads or flushing every individual record.
+    # This preserves streaming and the existing agent-token queue.
+    text = replace_once(text,
+        """    msg.id = task_id;
+    msg.size = data_size;
+    agent_msg_queue_many(channel, VD_AGENT_FILE_XFER_DATA,
+                         &msg, sizeof(msg),
+                         buffer, (gsize) data_size, NULL);
+    spice_channel_wakeup(SPICE_CHANNEL(channel), FALSE);""",
+        """    G_STATIC_ASSERT(VD_AGENT_MAX_DATA_SIZE >
+                    sizeof(VDAgentMessage) + sizeof(VDAgentFileXferDataMessage));
+    const gint capacity = VD_AGENT_MAX_DATA_SIZE -
+                           sizeof(VDAgentMessage) - sizeof(VDAgentFileXferDataMessage);
+    gint offset = 0;
+    g_return_if_fail(data_size >= 0 && (buffer != NULL || data_size == 0));
+
+    msg.id = task_id;
+    /* The empty-file case still emits exactly one empty DATA message. */
+    do {
+        const gint record_size = MIN(capacity, data_size - offset);
+        msg.size = record_size;
+        agent_msg_queue_many(channel, VD_AGENT_FILE_XFER_DATA,
+                             &msg, sizeof(msg),
+                             buffer ? buffer + offset : buffer, (gsize) record_size, NULL);
+        offset += record_size;
+    } while (offset < data_size);
+    spice_channel_wakeup(SPICE_CHANNEL(channel), FALSE);""")
     # Fail if upstream ownership sites have changed or remain unaccounted.
     if ('g_free(c->agent_msg_data)' in text or
             'g_clear_pointer(&c->agent_msg_data, g_free)' in text or

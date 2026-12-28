@@ -33,6 +33,7 @@ runtime="$out/runtime"
 echo "1/5 建立強化版 spice-gtk"
 python3 "$support/audit-spice-source.py" --output "$audit"
 python3 "$support/spice-receive-candidate.py" --audit "$audit"
+python3 "$support/test-spice-file-xfer-framing.py" --archive "$audit/spice-gtk-0.43.tar.xz"
 python3 -m venv "$out/venv"
 "$out/venv/bin/python" -m pip install 'pyparsing==3.3.3' 'meson==1.12.1' 'jsonschema==4.25.1'
 export PATH="$out/venv/bin:$PATH"

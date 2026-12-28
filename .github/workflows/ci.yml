@@ -228,6 +228,7 @@ jobs:
       - name: Apply candidate bounds to verified upstream sources and test shared limit policy
         run: |
           python3 BuildSupport/spice-receive-candidate.py --audit "$RUNNER_TEMP/spice-source-audit"
+          python3 BuildSupport/test-spice-file-xfer-framing.py --archive "$RUNNER_TEMP/spice-source-audit/spice-gtk-0.43.tar.xz"
           xcrun clang -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags glib-2.0) BuildSupport/test-spice-receive-limits.c -o "$RUNNER_TEMP/spice-receive-limits" $(pkg-config --libs glib-2.0)
           "$RUNNER_TEMP/spice-receive-limits"
       - name: Build candidate in isolated prefix and compare ABI
