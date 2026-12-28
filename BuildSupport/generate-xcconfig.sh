@@ -28,8 +28,12 @@ fi
 
 cflags="$(pkg-config --cflags spice-client-glib-2.0 glib-2.0 gstreamer-1.0)"
 libs="$(pkg-config --libs spice-client-glib-2.0 glib-2.0 gstreamer-1.0)"
-# Homebrew bottle 以目前 SDK 建置；若仍寫 14.0，ld 會對每個 dylib 發出 version 警告。
-sdk_version="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || printf '%s' '14.0')"
+# SDK can be newer than the actual runner OS; the resulting app must launch
+# on that runner. The packaging verifier separately records the dependencies'
+# actual minimum system requirements.
+sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+host_version="$(sw_vers -productVersion)"
+deployment_target="$(python3 "$ROOT/BuildSupport/macos-deployment-target.py" "$host_version" "$sdk_version")"
 
 header_paths=""
 for token in $cflags; do
@@ -58,7 +62,7 @@ done
   echo "OTHER_LDFLAGS = \$(inherited)$filtered_libs -headerpad_max_install_names"
   echo "LIBRARY_SEARCH_PATHS = \$(inherited) /opt/homebrew/lib"
   echo "LD_RUNPATH_SEARCH_PATHS = \$(inherited) @executable_path/../Frameworks /opt/homebrew/lib"
-  echo "MACOSX_DEPLOYMENT_TARGET = $sdk_version"
+  echo "MACOSX_DEPLOYMENT_TARGET = $deployment_target"
   echo "ARCHS = arm64"
   echo "ONLY_ACTIVE_ARCH = YES"
   echo "SWIFT_OBJC_BRIDGING_HEADER = MacRemoteViewer/Engine/MacRemoteViewer-Bridging-Header.h"
