@@ -3,6 +3,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 class FileTransferContract(unittest.TestCase):
+    def test_rate_uses_transfer_progress_and_periodic_display(self):
+        job = (ROOT / "MacRemoteViewer/App/FileTransferJob.swift").read_text()
+        bar = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
+        self.assertIn("FileTransferRate(startedAt:", job)
+        self.assertIn("rate.record(sent:", job)
+        self.assertIn("TimelineView(.periodic", bar)
+        self.assertIn("fileTransfer.rateStatus", bar)
     def test_drop_routes_connection_files_separately(self):
         src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
         self.assertIn("FileDropPolicy.classify", src)

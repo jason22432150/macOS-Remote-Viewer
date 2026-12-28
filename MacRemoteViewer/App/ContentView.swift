@@ -116,6 +116,13 @@ struct ContentView: View {
                 Text(zh ? "傳輸中" : "Sending")
                 ProgressView(value: fileTransfer.fraction).frame(maxWidth: 140)
                 Text("\(Int(fileTransfer.fraction * 100))%")
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(transferRateLabel)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
             case .cancelling:
                 Text(zh ? "取消中…" : "Cancelling…")
             case .succeeded:
@@ -134,6 +141,23 @@ struct ContentView: View {
                 Button(zh ? "關閉" : "Close") { fileTransfer.clear() }
             }
         }.padding(8).background(.bar)
+    }
+
+    private var transferRateLabel: String {
+        if fileTransfer.total > 0 && fileTransfer.sent >= fileTransfer.total {
+            return zh ? "等待遠端確認…" : "Waiting for guest…"
+        }
+        switch fileTransfer.rateStatus {
+        case .measuring:
+            return zh ? "計算速度…" : "Measuring…"
+        case .waiting:
+            return zh ? "0 KB/s · 等待資料" : "0 KB/s · Waiting for data"
+        case .rate(let bytesPerSecond):
+            let formatter = ByteCountFormatter()
+            formatter.countStyle = .decimal
+            formatter.allowedUnits = [.useKB, .useMB, .useGB]
+            return formatter.string(fromByteCount: Int64(bytesPerSecond.rounded())) + "/s"
+        }
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {

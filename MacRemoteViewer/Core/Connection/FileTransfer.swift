@@ -1,6 +1,41 @@
 import Foundation
 import Darwin
 
+/// Samples monotonic active-transfer progress, never staging-copy time.
+public struct FileTransferRate: Sendable {
+    public enum Status: Equatable, Sendable {
+        case measuring, rate(Double), waiting
+    }
+
+    private var sampleTime: TimeInterval
+    private var sampleBytes: Int64 = 0
+    private var latestBytes: Int64 = 0
+    private var lastProgress: TimeInterval
+    private var bytesPerSecond: Double?
+
+    public init(startedAt: TimeInterval) {
+        sampleTime = startedAt
+        lastProgress = startedAt
+    }
+
+    public mutating func record(sent: Int64, at now: TimeInterval) {
+        guard sent > latestBytes, now >= lastProgress else { return }
+        latestBytes = sent
+        lastProgress = now
+        let elapsed = now - sampleTime
+        guard elapsed >= 1 else { return }
+        bytesPerSecond = Double(sent - sampleBytes) / elapsed
+        sampleBytes = sent
+        sampleTime = now
+    }
+
+    public func status(at now: TimeInterval) -> Status {
+        if now - lastProgress >= 5 { return .waiting }
+        if let bytesPerSecond { return .rate(bytesPerSecond) }
+        return .measuring
+    }
+}
+
 public enum FileDropPolicy: Equatable, Sendable {
     case connections([URL])
     case files([URL])

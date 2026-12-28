@@ -43,6 +43,7 @@ final class FileTransferJob {
     private(set) var sent: Int64 = 0
     private(set) var total: Int64 = 0
     private(set) var count = 0
+    private var rate = FileTransferRate(startedAt: 0)
     private var target: SessionController?
     private var generation: UUID?
     var targetIsConnected: Bool {
@@ -54,6 +55,7 @@ final class FileTransferJob {
     @ObservationIgnored private var token = UUID()
     var busy: Bool { phase == .preparing || phase == .sending || phase == .cancelling }
     var fraction: Double { total > 0 ? min(1, max(0, Double(sent) / Double(total))) : 0 }
+    var rateStatus: FileTransferRate.Status { rate.status(at: ProcessInfo.processInfo.systemUptime) }
 
     func start(_ request: TransferConfirmation) {
         guard !busy, request.session.state == .connected, request.session.connectionGeneration == request.generation else { return }
@@ -76,12 +78,14 @@ final class FileTransferJob {
                 self.stageTask = nil
                 guard self.phase != .cancelling else { batch.cleanup(); self.phase = .cancelled; return }
                 self.total = batch.bytes
+                self.rate = FileTransferRate(startedAt: ProcessInfo.processInfo.systemUptime)
                 self.phase = .sending
                 // Retain snapshot through the native completion, even if the UI goes away.
                 let cancel = request.session.transferFiles(batch.urls, generation: request.generation,
                     progress: { [weak self] sent, total in
                         guard let self, self.token == id, self.phase == .sending else { return }
                         self.sent = max(self.sent, sent)
+                        self.rate.record(sent: self.sent, at: ProcessInfo.processInfo.systemUptime)
                         if total > 0 { self.total = total }
                     }, completion: { [weak self] result in
                         batch.cleanup()
