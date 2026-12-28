@@ -165,20 +165,28 @@ struct SessionStatusBar: View {
     @State private var showingResolution = false
     @Environment(AppModel.self) private var model
     var controller: SessionController
+    var transferAccessory: AnyView? = nil
     private var language: AppLanguage { model.settings.language }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                identity
-                metrics
-                warning
+        HStack(alignment: .center, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    identity
+                    metrics
+                    warning
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 3) {
+                    identity
+                    metrics
+                    warning
+                }
             }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 3) {
-                identity
-                metrics
-                warning
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let transferAccessory {
+                // Fixed from idle through completion; no state-driven reflow.
+                transferAccessory.frame(width: 230, height: 24)
             }
         }
         .font(.caption)

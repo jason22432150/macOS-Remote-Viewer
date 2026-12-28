@@ -8,14 +8,22 @@ struct ContentView: View {
     @State private var fileTransfer = FileTransferJob()
     @State private var dropError: String?
     @State private var loadingDrop = false
-    @State private var transferCollapsed = false
+    @State private var transferDetailsPresented = false
     private var zh: Bool { model.settings.language == .zhHant }
 
     var body: some View {
         Group {
             if model.sessions.isEmpty {
-                WelcomeView()
-                    .overlay(alignment: .bottomTrailing) { transferOverlay }
+                VStack(spacing: 0) {
+                    WelcomeView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    HStack {
+                        Spacer()
+                        transferDock.frame(width: 230, height: 24)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.bar)
+                }
             } else {
                 sessionWorkspace
             }
@@ -90,74 +98,23 @@ struct ContentView: View {
                     .accessibilityHidden(session.sessionID != model.selectedSessionID)
                 }
             }
-            // An overlay never alters the canvas proposal or the guest resolution.
-            .overlay(alignment: .bottomTrailing) { transferOverlay }
+            // The transfer slot is part of the Viewer's persistent status bar,
+            // NOT a guest canvas overlay. The slot is reserved even while idle.
             if let selected = model.session {
-                SessionStatusBar(controller: selected)
+                SessionStatusBar(controller: selected, transferAccessory: AnyView(transferDock))
             }
         }
     }
 
-    @ViewBuilder
-    private var transferOverlay: some View {
-        if dropError != nil || fileTransfer.phase != .idle {
-            VStack(alignment: .trailing, spacing: 6) {
-                if let dropError {
-                    HStack(spacing: 8) {
-                        Text(dropError)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .allowsHitTesting(false)
-                        Spacer(minLength: 4)
-                        Button(zh ? "關閉" : "Close") { self.dropError = nil }
-                    }
-                    .padding(10)
-                    .background { transferCardBackground }
-                    .frame(width: 360)
-                }
-                if fileTransfer.phase != .idle {
-                    if transferCollapsed {
-                        compactTransferBar
-                    } else {
-                        transferBar.frame(width: 360)
-                    }
-                }
-            }
-            .padding(10)
-        }
-    }
-
-    // Status text and material are click-through; only the explicit controls
-    // intercept mouse input. Keep this in the overlay, not the viewport layout.
-    private var transferCardBackground: some View {
-        RoundedRectangle(cornerRadius: 10)
-            .fill(.regularMaterial)
-            .shadow(radius: 3)
-            .allowsHitTesting(false)
-    }
-
-    private var transferDisclosureButton: some View {
+    // Reserve an identical slot in the Viewer status bar in every phase.
+    // Details are opened only by the user and dismiss without cancelling.
+    private var transferDock: some View {
         Button {
-            transferCollapsed.toggle()
+            transferDetailsPresented.toggle()
         } label: {
-            Image(systemName: transferCollapsed ? "chevron.up" : "chevron.down")
-                .font(.caption.weight(.semibold))
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(transferCollapsed ? (zh ? "展開傳輸資訊" : "Expand transfer details")
-                                : (zh ? "收合傳輸資訊" : "Minimize transfer details"))
-        .accessibilityLabel(Text(transferCollapsed ? (zh ? "展開傳輸資訊" : "Expand transfer details")
-                                                   : (zh ? "收合傳輸資訊" : "Minimize transfer details")))
-    }
-
-    // A compact, intrinsic-width strip; only the expand control receives input.
-    // The job itself keeps running independently of which presentation is shown.
-    private var compactTransferBar: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.up.doc")
+            HStack(spacing: 6) {
+                Image(systemName: dropError != nil ? "exclamationmark.triangle" : "arrow.up.doc")
+                    .foregroundStyle(dropError != nil ? Color.red : Color.primary)
                 switch fileTransfer.phase {
                 case .preparing:
                     Text(zh ? "準備中" : "Preparing")
@@ -178,17 +135,58 @@ struct ContentView: View {
                     Text(zh ? "失敗" : "Failed").foregroundStyle(.red)
                 case .cancelled:
                     Text(zh ? "已取消" : "Cancelled")
-                case .idle: EmptyView()
+                case .idle:
+                    Text(dropError != nil ? (zh ? "傳輸錯誤" : "Transfer error")
+                                          : (zh ? "檔案傳輸" : "File transfer"))
                 }
+                Spacer(minLength: 0)
+                Image(systemName: transferDetailsPresented ? "chevron.down" : "chevron.up")
+                    .font(.caption.weight(.semibold))
             }
             .font(.caption)
-            .allowsHitTesting(false)
-            transferDisclosureButton
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background { transferCardBackground }
+        .buttonStyle(.borderless)
+        .help(zh ? "傳輸資訊（不佔用遠端畫面）" : "File transfer details")
+        .accessibilityLabel(Text(transferDetailsPresented ? (zh ? "收合傳輸資訊" : "Minimize transfer details")
+                                                           : (zh ? "展開傳輸資訊" : "Expand transfer details")))
+        .popover(isPresented: $transferDetailsPresented, arrowEdge: .top) {
+            transferDetails
+        }
+    }
+
+    private var transferDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(zh ? "檔案傳輸" : "File transfer").font(.headline)
+                Spacer()
+                Button {
+                    transferDetailsPresented = false
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .buttonStyle(.borderless)
+                .help(zh ? "收合傳輸資訊" : "Minimize transfer details")
+            }
+            if let dropError {
+                HStack {
+                    Text(dropError)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(zh ? "關閉" : "Close") { self.dropError = nil }
+                }
+            }
+            if fileTransfer.phase != .idle { transferBar }
+            else if dropError == nil {
+                Text(zh ? "將檔案拖入遠端工作階段以傳送。" : "Drop files onto a remote session to send them.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(width: 360)
     }
 
     private var transferBar: some View {
@@ -240,10 +238,8 @@ struct ContentView: View {
             } else {
                 Button(zh ? "關閉" : "Close") { fileTransfer.clear() }
             }
-            transferDisclosureButton
         }
-        .padding(10)
-        .background { transferCardBackground }
+        .padding(.vertical, 4)
     }
 
     private var transferRateLabel: String {

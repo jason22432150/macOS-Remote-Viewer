@@ -10,37 +10,35 @@ class FileTransferContract(unittest.TestCase):
         self.assertIn("rate.record(sent:", job)
         self.assertIn("TimelineView(.periodic", bar)
         self.assertIn("fileTransfer.rateStatus", bar)
-    def test_transfer_messages_do_not_resize_remote_canvas(self):
+    def test_transfer_status_is_in_viewer_chrome_never_over_guest(self):
         src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
+        status = (ROOT / "MacRemoteViewer/App/RemoteSessionView.swift").read_text()
         self.assertNotIn(".safeAreaInset(", src,
                          "Transfer status must not reduce the remote viewport")
         workspace = src.split("private var sessionWorkspace:", 1)[1].split(
-            "private var transferOverlay:", 1)[0]
-        self.assertIn(".overlay(alignment: .bottomTrailing)", workspace)
-        self.assertIn("transferOverlay", workspace)
-        self.assertLess(workspace.index("transferOverlay"),
-                        workspace.index("SessionStatusBar(controller:"))
-        self.assertIn(".allowsHitTesting(false)", src)
-    def test_collapsed_transfer_preserves_rate_and_does_not_cancel(self):
+            "private var transferDock:", 1)[0]
+        self.assertNotIn(".overlay(", workspace,
+                        "Even the compact indicator must never cover guest pixels")
+        self.assertIn("SessionStatusBar(controller: selected, transferAccessory:", workspace)
+        region = status.split("struct SessionStatusBar:",1)[1].split("private var identity:",1)[0]
+        self.assertIn("transferAccessory", region)
+        self.assertIn(".frame(width: 230, height: 24)", region)
+        self.assertNotIn("fileTransfer.phase", region)
+        self.assertIn("@State private var transferDetailsPresented = false", src)
+    def test_docked_status_preserves_rate_and_user_opened_details(self):
         src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
-        overlay = src.split("private var transferOverlay:", 1)[1].split(
-            "private var transferCardBackground:", 1)[0]
-        self.assertIn("if transferCollapsed", overlay)
-        self.assertIn("compactTransferBar", overlay)
-        self.assertNotIn(".frame(width: 360)", overlay.split("if transferCollapsed", 1)[1].split("else", 1)[0])
-        collapsed = src.split("private var compactTransferBar:", 1)[1].split(
-            "private var transferBar:", 1)[0]
-        self.assertIn("fileTransfer.fraction", collapsed)
-        self.assertIn("transferRateLabel", collapsed)
-        self.assertIn("TimelineView(.periodic", collapsed)
-        self.assertIn(".allowsHitTesting(false)", collapsed)
-        self.assertIn(".fixedSize(horizontal: true", collapsed)
-        self.assertIn("transferDisclosureButton", collapsed)
-        action = src.split("private var transferDisclosureButton:", 1)[1].split(
-            "private var compactTransferBar:", 1)[0]
-        self.assertIn("transferCollapsed.toggle()", action)
-        self.assertNotIn("fileTransfer.cancel()", action)
-        self.assertNotIn("fileTransfer.clear()", action)
+        self.assertIn("private var transferDock:",src)
+        dock = src.split("private var transferDock:",1)[1].split(
+            "private var transferDetails:",1)[0]
+        self.assertIn("fileTransfer.fraction", dock)
+        self.assertIn("transferRateLabel", dock)
+        self.assertIn("TimelineView(.periodic", dock)
+        self.assertIn("transferDetailsPresented.toggle()", dock)
+        self.assertIn(".popover(isPresented: $transferDetailsPresented", dock)
+        self.assertNotIn("fileTransfer.cancel()",dock)
+        self.assertNotIn("fileTransfer.clear()",dock)
+        self.assertIn("fileTransfer.cancel()",src.split("private var transferBar:",1)[1])
+        self.assertIn("transferDetailsPresented = false",src.split("private var transferDetails:",1)[1])
     def test_drop_routes_connection_files_separately(self):
         src = (ROOT / "MacRemoteViewer/App/ContentView.swift").read_text()
         self.assertIn("FileDropPolicy.classify", src)
