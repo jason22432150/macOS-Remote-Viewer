@@ -80,6 +80,8 @@ public enum KeyboardMapping {
     }
 
     /// Ordinary keys retain their down/up lifetime for guest auto-repeat.
+    /// Backspace/Delete use balanced host-repeat clicks instead, so deletion does
+    /// not depend on guest typematic repeat (and cannot repeat twice).
     /// AppKit can deliver Command keyDown through performKeyEquivalent without
     /// a corresponding keyUp to the canvas. Treat new Command chords as a
     /// balanced click; the modifier itself remains tracked until released.
@@ -101,6 +103,23 @@ public enum KeyboardMapping {
             return events
         }
         guard let scancode = xtScancode(forMacKeyCode: macKeyCode) else { return events }
+        if hostRepeatDeletionScancodes.contains(scancode) {
+            // Track the physical hold in pressedScancodes solely to reject duplicate
+            // presses and orphan repeats. The guest never holds either deletion key.
+            if !isDown {
+                pressedScancodes.remove(scancode)
+                return events
+            }
+            if isRepeat {
+                guard !command, pressedScancodes.contains(scancode) else { return events }
+            } else {
+                guard !pressedScancodes.contains(scancode) else { return events }
+                if !command { pressedScancodes.insert(scancode) }
+            }
+            events.append(KeyEvent(pressed: true, scancode: scancode))
+            events.append(KeyEvent(pressed: false, scancode: scancode))
+            return events
+        }
         if isDown {
             guard !isRepeat, !pressedScancodes.contains(scancode) else { return events }
             if command && !modifierScancodes.contains(scancode) {
@@ -115,6 +134,8 @@ public enum KeyboardMapping {
         return events
     }
 
+    private static let hostRepeatDeletionScancodes: Set<Int> = [0x0E, 0x153]
+
     private static let modifierScancodes: Set<Int> = [
         leftControl, rightControl, leftShift, rightShift,
         leftOption, rightOption, leftCommand, rightCommand
@@ -123,7 +144,7 @@ public enum KeyboardMapping {
     /// Release ordinary keys before modifiers so the guest cannot observe a
     /// held letter after Super/Ctrl is released during focus loss.
     public static func releaseAll(pressedScancodes: inout Set<Int>) -> [KeyEvent] {
-        let ordered = pressedScancodes.sorted { lhs, rhs in
+        let ordered = pressedScancodes.subtracting(hostRepeatDeletionScancodes).sorted { lhs, rhs in
             let leftModifier = modifierScancodes.contains(lhs)
             let rightModifier = modifierScancodes.contains(rhs)
             if leftModifier != rightModifier { return !leftModifier }

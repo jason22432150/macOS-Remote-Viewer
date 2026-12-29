@@ -55,6 +55,41 @@ final class KeyboardMappingTests: XCTestCase {
         XCTAssertTrue(pressed.isEmpty)
     }
 
+    func testDeletionKeysPulseOncePerMacRepeatAndStopOnRelease() {
+        for (macKey, scancode) in [(51, 0x0E), (117, 0x153)] {
+            var pressed = Set<Int>()
+            let click = [KeyEvent(pressed: true, scancode: scancode),
+                         KeyEvent(pressed: false, scancode: scancode)]
+            func event(down: Bool, repeated: Bool = false) -> [KeyEvent] {
+                KeyboardMapping.keyEvents(macKeyCode: macKey, isDown: down, isRepeat: repeated,
+                    control: false, option: false, shift: false, command: false,
+                    pressedScancodes: &pressed)
+            }
+            XCTAssertTrue(event(down: true, repeated: true).isEmpty) // no original press
+            XCTAssertEqual(event(down: true), click)
+            XCTAssertTrue(event(down: true).isEmpty) // duplicate nonrepeat down
+            for _ in 0..<3 { XCTAssertEqual(event(down: true, repeated: true), click) }
+            XCTAssertTrue(event(down: false).isEmpty)
+            XCTAssertTrue(event(down: true, repeated: true).isEmpty)
+            XCTAssertTrue(pressed.isEmpty)
+        }
+    }
+
+    func testDeletionRepeatStopsOnFocusLossAndKeepsControlModifierBalanced() {
+        var pressed = Set<Int>()
+        func event(down: Bool, repeated: Bool = false) -> [KeyEvent] {
+            KeyboardMapping.keyEvents(macKeyCode: 51, isDown: down, isRepeat: repeated,
+                control: true, option: false, shift: false, command: false,
+                pressedScancodes: &pressed)
+        }
+        let click = [KeyEvent(pressed: true, scancode: 0x0E), KeyEvent(pressed: false, scancode: 0x0E)]
+        XCTAssertEqual(event(down: true), [KeyEvent(pressed: true, scancode: 0x1D)] + click)
+        XCTAssertEqual(event(down: true, repeated: true), click)
+        XCTAssertEqual(KeyboardMapping.releaseAll(pressedScancodes: &pressed), [KeyEvent(pressed: false, scancode: 0x1D)])
+        XCTAssertTrue(pressed.isEmpty)
+        XCTAssertFalse(event(down: true, repeated: true).contains { $0.scancode == 0x0E })
+    }
+
     func testFocusLossReleasesOrdinaryKeysBeforeModifiersAndIsIdempotent() {
         var pressed: Set<Int> = [0x15B, 0x2F, 0x2E, 0x1D]
         XCTAssertEqual(KeyboardMapping.releaseAll(pressedScancodes: &pressed).map(\.scancode),
