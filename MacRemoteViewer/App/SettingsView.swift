@@ -60,8 +60,7 @@ struct SettingsView: View {
             Section(L10n.string(.keyboardMode, language: language)) {
                 Picker(L10n.string(.keyboardMode, language: language), selection: $settings.preferences.guestKeyboardMode) {
                     Text(L10n.string(.keyboardOff, language: language)).tag(GuestKeyboardMode.off)
-                    Text("Windows").tag(GuestKeyboardMode.windows)
-                    Text("Linux").tag(GuestKeyboardMode.linux)
+                    Text("Windows / Linux").tag(GuestKeyboardMode.windowsLinux)
                     Text("macOS").tag(GuestKeyboardMode.macOS)
                 }
                 .pickerStyle(.segmented)

@@ -39,12 +39,21 @@ final class CopyPasteMappingTests: XCTestCase {
             [key(0x15B,true),key(0x2A,true),key(0x2E,true),key(0x2E,false)])
         XCTAssertEqual(s.release([key(0x2A,false),key(0x15B,false)]),[key(0x2A,false),key(0x15B,false)])
     }
+    func testWindowsAndLinuxShareOneModeAndMigrateLegacyValues() throws {
+        let decoder = JSONDecoder()
+        let windows = try decoder.decode(AppPreferences.self, from: Data("{\"guestKeyboardMode\":\"windows\"}".utf8))
+        let linux = try decoder.decode(AppPreferences.self, from: Data("{\"guestKeyboardMode\":\"linux\"}".utf8))
+        XCTAssertEqual(windows.guestKeyboardMode, linux.guestKeyboardMode)
+        XCTAssertTrue(windows.guestKeyboardMode.remapsCommand)
+        XCTAssertEqual(GuestKeyboardMode.allCases.count, 3)
+        XCTAssertEqual(GuestKeyboardMode.allCases.filter(\.remapsCommand).count, 1)
+    }
     func testMappingModesAndOlderSavedPreferences() throws {
         XCTAssertEqual(try JSONDecoder().decode(AppPreferences.self, from: Data("{}".utf8)).guestKeyboardMode,.off)
         for mode in GuestKeyboardMode.allCases {
             var p = AppPreferences(); p.guestKeyboardMode = mode
             XCTAssertEqual(try JSONDecoder().decode(AppPreferences.self,from: JSONEncoder().encode(p)),p)
-            XCTAssertEqual(mode.remapsCommand, mode == .windows || mode == .linux)
+            XCTAssertEqual(mode.remapsCommand, mode == .windowsLinux)
         }
     }
 }

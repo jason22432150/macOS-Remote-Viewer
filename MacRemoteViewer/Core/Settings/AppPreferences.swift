@@ -42,8 +42,24 @@ public enum ScrollSensitivity: Sendable {
 }
 
 public enum GuestKeyboardMode: String, Codable, CaseIterable, Sendable {
-    case off, windows, linux, macOS
-    public var remapsCommand: Bool { self == .windows || self == .linux }
+    case off
+    // Keep the original Windows raw value so older app versions can still read it.
+    case windowsLinux = "windows"
+    case macOS
+
+    public var remapsCommand: Bool { self == .windowsLinux }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        if value == "linux" {
+            self = .windowsLinux
+        } else if let mode = Self(rawValue: value) {
+            self = mode
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown guest keyboard mode")
+        }
+    }
 }
 
 /// 可持久化的使用者偏好。
